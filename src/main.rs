@@ -20,6 +20,8 @@ use std::{
     time::Duration,
 };
 
+use native::login::LoginOutcome;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Route {
     #[default]
@@ -51,6 +53,12 @@ struct App {
     playback: Playback,
     /// Native (librespot) engine, when a saved playback grant exists.
     remote: Option<PlayerHandle>,
+    /// Playback sign-in in flight (issue #2): the blocking loopback
+    /// wait runs on its own thread; the UI only polls the outcome.
+    login: Option<native::login::LoginHandle>,
+    /// A playback grant exists in the credential store (restored at
+    /// boot or saved by a sign-in completed this session).
+    native_signed_in: bool,
     remote_state: Option<EngineState>,
     /// The audible source of the current selection: engine (true) or
     /// the local rodio pipeline (false).
@@ -162,6 +170,86 @@ impl App {
             self.queue.current = Some(position);
         }
         self.remote_state = Some(snapshot);
+    }
+
+    /// Start the playback sign-in (issue #2): the authorize URL opens
+    /// in the browser and the loopback wait runs on the login thread.
+    /// A port conflict surfaces here, before any browser opens.
+    fn start_login(&mut self, ctx: &egui::Context) {
+        if self.login.is_some() {
+            return;
+        }
+        let Some(store) = native::player::playback_store() else {
+            self.error = Some("Diretório de configuração indisponível para salvar o login.".into());
+            return;
+        };
+        match native::login::start_playback_sign_in(store) {
+            Ok(started) => {
+                ctx.open_url(egui::OpenUrl::new_tab(&started.url));
+                self.login = Some(started.handle);
+                self.error = None;
+            }
+            Err(message) => self.error = Some(message),
+        }
+    }
+
+    fn cancel_login(&mut self) {
+        if let Some(handle) = &self.login {
+            handle.cancel();
+        }
+    }
+
+    /// Collect the sign-in outcome without blocking. On success the
+    /// grant is already persisted; (re)connect the native engine with
+    /// the same store lease the save used.
+    fn poll_login(&mut self) {
+        let outcome = self.login.as_mut().and_then(|handle| handle.poll());
+        let Some(outcome) = outcome else {
+            return;
+        };
+        self.login = None;
+        match outcome {
+            LoginOutcome::SignedIn {
+                token,
+                store,
+                generation,
+            } => {
+                self.native_signed_in = true;
+                self.error = None;
+                match &self.remote {
+                    Some(handle) => handle.connect(token, Some(store), generation),
+                    None => match native::player::spawn_connected(token, store, generation) {
+                        Some(handle) => self.remote = Some(handle),
+                        None => {
+                            self.error = Some(
+                                "Grant salvo, mas o diretório de configuração está \
+                                 indisponível para iniciar o engine."
+                                    .into(),
+                            );
+                        }
+                    },
+                }
+            }
+            LoginOutcome::Failed(message) => {
+                self.error = Some(format!("Login Spotify: {message}"));
+            }
+        }
+    }
+
+    /// Stop the native engine, then delete the saved playback grant.
+    /// Dropping the login handle cancels any sign-in still waiting.
+    /// The engine stops first (joining its worker) so a refresh it had
+    /// in flight cannot rewrite the grant after the delete.
+    fn sign_out(&mut self) {
+        self.login = None;
+        self.native_signed_in = false;
+        self.playing_remote = false;
+        if let Some(mut handle) = self.remote.take() {
+            handle.shutdown();
+        }
+        if let Some(store) = native::player::playback_store() {
+            store.delete(native::credentials::Slot::Playback);
+        }
     }
 
     fn play(&mut self, index: usize) {
@@ -470,6 +558,18 @@ impl App {
                 } else {
                     ui.label("Sessão nativa: não autenticada");
                 }
+                if self.login.is_some() {
+                    ui.label("Aguardando login no navegador…");
+                    if ui.button("Cancelar login").clicked() {
+                        self.cancel_login();
+                    }
+                } else if self.native_signed_in {
+                    if ui.button("Sair da sessão nativa").clicked() {
+                        self.sign_out();
+                    }
+                } else if ui.button("Entrar (playback Spotify)").clicked() {
+                    self.start_login(ctx);
+                }
                 ui.label(format!("Etapa do protocolo: {:?}", self.native.stage));
                 ui.label(
                     "Catálogo remoto depende do protocolo nativo (ver docs/native-client.md).",
@@ -559,6 +659,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll_login();
         self.poll_remote();
         self.handle_extension_keys(ctx);
         for file in ctx.input(|input| input.raw.dropped_files.clone()) {
@@ -749,7 +850,7 @@ impl eframe::App for App {
                 .remote_state
                 .as_ref()
                 .is_some_and(|state| state.playback == EnginePlayback::Playing);
-        if self.playback.needs_update() || remote_playing {
+        if self.playback.needs_update() || remote_playing || self.login.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
     }
@@ -763,6 +864,7 @@ fn main() -> eframe::Result {
     // Native engine (issue #5): starts only when a playback grant was
     // saved in the credential store; otherwise the app stays local.
     app.remote = native::player::restore_handle();
+    app.native_signed_in = app.remote.is_some();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([780.0, 520.0]),
         ..Default::default()

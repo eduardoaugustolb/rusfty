@@ -30,6 +30,14 @@ credential store (memória/arquivo 0600 de desenvolvimento; keystore do SO
 é a etapa seguinte), e `src/native/models.rs` traz os DTOs vendored do spotifast.
 Isso **não** substitui a observação do fluxo login5 puro abaixo — são
 duas vias de bootstrap distintas, registradas como decisão na issue #2.
+A UI conclui esse bootstrap desde a issue #2 (`src/native/login.rs`):
+o botão "Entrar (playback Spotify)" da barra lateral reserva o listener
+loopback, abre a URL de autorização no navegador e deixa a espera, a
+troca do código e a persistência do grant numa thread dedicada
+(`rusfty-login`), com cancelamento; ao concluir, o engine conecta com
+o mesmo lease de geração usado na escrita. A troca real com uma conta
+própria **não foi verificada ao vivo** — os testes dirigem o fluxo
+completo sobre porta efêmera, troca falsa e tokens sintéticos.
 
 Inferido, **não** observado em execução: a ordem clienttoken → login5 →
 apresolve → dealer (`AuthStage`), os schemas
@@ -83,6 +91,9 @@ conta, dispensando o vínculo com conta da Web API que o spotifast
 precisa para grants reutilizáveis. Antes de conectar, o worker
 renova o grant se perto de expirar (`auth::refresh`, issue #2) e
 persiste a rotação pelo `CredentialStore` sob a geração do lease.
+O sign-in que produz esse grant pela UI está em `native/login.rs`
+(issue #2), com saída pela barra lateral ("Sair da sessão nativa"
+apaga o grant e para o engine).
 `SessionEnded` dispara uma tentativa de reconexão com retomada da
 faixa interrompida (sem loop de backoff). O engine arranca no boot
 apenas quando há grant salvo no store (fallback de arquivo 0600 de

@@ -13,7 +13,7 @@ Cliente de áudio desktop em Rust, com identidade visual própria. Reproduz arqu
 
 ## Cliente nativo
 
-O Rusfty reimplementa o cliente desktop de referência em Rust — sem Web API pública: a interface espelha as rotas do app oficial (Início, Buscar, Sua biblioteca, Arquivos locais) e a camada `src/native/` mira o protocolo nativo (clienttoken → login5 → apresolve → dealer, metadados spclient e áudio HLS). Hoje os arquivos locais tocam de ponta a ponta pelo pipeline rodio, e as faixas remotas têm engine librespot (`src/native/player.rs`) atrás de uma bridge com thread dedicada — que arranca quando há grant de playback salvo e exige conta Premium (ainda não verificado ao vivo); catálogo/busca remotos seguem como falha explícita. Estado, evidências e ordem de implementação em [docs/native-client.md](docs/native-client.md).
+O Rusfty reimplementa o cliente desktop de referência em Rust — sem Web API pública: a interface espelha as rotas do app oficial (Início, Buscar, Sua biblioteca, Arquivos locais) e a camada `src/native/` mira o protocolo nativo (clienttoken → login5 → apresolve → dealer, metadados spclient e áudio HLS). Hoje os arquivos locais tocam de ponta a ponta pelo pipeline rodio, e as faixas remotas têm engine librespot (`src/native/player.rs`) atrás de uma bridge com thread dedicada — que arranca quando há grant de playback salvo — obtido pelo botão "Entrar (playback Spotify)" da barra lateral, que abre o navegador e salva o grant no credential store — e exige conta Premium (ainda não verificado ao vivo); catálogo/busca remotos seguem como falha explícita. Estado, evidências e ordem de implementação em [docs/native-client.md](docs/native-client.md).
 
 ## Gerar e instalar
 
