@@ -148,6 +148,133 @@ pub fn parse_color_ini(text: &str, scheme: &str) -> ColorScheme {
         .collect()
 }
 
+/// Parse one CSS color value from a theme variable declaration:
+/// `#rgb`, `#rrggbb` (alpha suffix ignored), or `rgb(r, g, b)` /
+/// `rgba(r, g, b, a)`. A trailing `!important` is accepted.
+fn parse_css_color(value: &str) -> Option<(u8, u8, u8)> {
+    let value = value
+        .trim()
+        .strip_suffix("!important")
+        .unwrap_or(value.trim())
+        .trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            // Expand each nibble: #abc -> aa, bb, cc.
+            let expanded: Option<Vec<u8>> = (0..3)
+                .map(|i| {
+                    let digit = u8::from_str_radix(&hex[i..i + 1], 16).ok()?;
+                    Some(digit * 17)
+                })
+                .collect();
+            return expanded
+                .and_then(|v| v.try_into().ok())
+                .map(|v: [u8; 3]| (v[0], v[1], v[2]));
+        }
+        return parse_hex_color(value);
+    }
+    let inner = value
+        .strip_prefix("rgba(")
+        .or_else(|| value.strip_prefix("rgb("))
+        .and_then(|rest| rest.strip_suffix(')'))?;
+    let mut parts = inner.split(',');
+    let r: u8 = parts.next()?.trim().parse().ok()?;
+    let g: u8 = parts.next()?.trim().parse().ok()?;
+    let b: u8 = parts.next()?.trim().parse().ok()?;
+    Some((r, g, b))
+}
+
+fn strip_css_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            let mut prev = '\0';
+            for next in chars.by_ref() {
+                if prev == '*' && next == '/' {
+                    break;
+                }
+                prev = next;
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Extract `--spice-*` variable colors from a theme `user.css`.
+///
+/// Spicetify themes declare their palette as CSS custom properties
+/// (`--spice-text: #ffffff;`), often alongside the `--spice-rgb-text:
+/// 255, 255, 255` triplet form used inside `rgba(var(--spice-rgb-text),
+/// .5)`. Both forms are returned under the bare variable name; a direct
+/// color declaration wins over the triplet for the same name. Rules
+/// that merely *use* the variables contribute nothing (no DOM here).
+pub fn parse_user_css_vars(text: &str) -> ColorScheme {
+    let text = strip_css_comments(text);
+    let mut declarations: Vec<(String, String)> = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("--spice-") {
+        let after = &rest[start + "--spice-".len()..];
+        let name_end = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(after.len());
+        let name = &after[..name_end];
+        let tail = after[name_end..].trim_start();
+        if let Some(value_and_rest) = tail.strip_prefix(':') {
+            let value_end = value_and_rest
+                .find([';', '}'])
+                .unwrap_or(value_and_rest.len());
+            declarations.push((
+                name.to_string(),
+                value_and_rest[..value_end].trim().to_string(),
+            ));
+            rest = &value_and_rest[value_end..];
+        } else {
+            rest = after;
+        }
+    }
+
+    let mut scheme = ColorScheme::new();
+    // Direct colors first, so rgb-triplets only fill gaps.
+    for (name, value) in &declarations {
+        if let Some(base) = name.strip_prefix("rgb-") {
+            let _ = base;
+            continue;
+        }
+        if let Some(rgb) = parse_css_color(value) {
+            scheme.insert(name.clone(), rgb);
+        }
+    }
+    for (name, value) in &declarations {
+        let Some(base) = name.strip_prefix("rgb-") else {
+            continue;
+        };
+        if scheme.contains_key(base) {
+            continue;
+        }
+        let parts: Vec<u8> = value
+            .split(',')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        if parts.len() == 3 {
+            scheme.insert(base.to_string(), (parts[0], parts[1], parts[2]));
+        }
+    }
+    scheme
+}
+
+/// Merge `overlay` over `base` (overlay wins per variable). Used so
+/// `user.css` declarations override the `color.ini` scheme, matching
+/// the order Spicetify injects them (theme CSS last).
+pub fn merge_schemes(mut base: ColorScheme, overlay: &ColorScheme) -> ColorScheme {
+    for (key, value) in overlay {
+        base.insert(key.clone(), *value);
+    }
+    base
+}
+
 /// Map Spicetify theme variables onto egui visuals. Only the variables
 /// with a native egui equivalent are applied; the rest stays documented
 /// in the scheme for other hosts.
@@ -234,13 +361,19 @@ pub fn load_theme(dir: &std::path::Path) -> Option<(SpicetifyConfig, ColorScheme
     if !config.replace_colors || config.current_theme.is_empty() {
         return Some((config, ColorScheme::new()));
     }
-    let theme_path = dir
-        .join("Themes")
-        .join(&config.current_theme)
-        .join("color.ini");
-    let scheme = std::fs::read_to_string(theme_path)
+    let theme_dir = dir.join("Themes").join(&config.current_theme);
+    let scheme = std::fs::read_to_string(theme_dir.join("color.ini"))
         .map(|text| parse_color_ini(&text, &config.color_scheme))
         .unwrap_or_default();
+    // user.css variables are the theme's last word, but only when the
+    // config actually injects CSS (inject_css=0 keeps them inert, as in
+    // the official client).
+    let mut scheme = scheme;
+    if config.inject_css
+        && let Ok(text) = std::fs::read_to_string(theme_dir.join("user.css"))
+    {
+        scheme = merge_schemes(scheme, &parse_user_css_vars(&text));
+    }
     Some((config, scheme))
 }
 
@@ -299,6 +432,63 @@ main = FFFFFF\n";
         assert_eq!(light.get("main"), Some(&(255, 255, 255)));
         assert_eq!(parse_hex_color("1ed760ff"), Some((30, 215, 96)));
         assert_eq!(parse_hex_color("#xyz"), None);
+    }
+
+    const USER_CSS: &str = "\
+/* comentário com --spice-text: #000000; que deve ser ignorado */\n\
+:root {\n\
+  --spice-text: #ffffff;\n\
+  --spice-subtext: #b3b3b3;\n\
+  --spice-main: rgb(32, 32, 32);\n\
+  --spice-sidebar: #000;\n\
+  --spice-button: #1ed760 !important;\n\
+  --spice-rgb-card: 24, 24, 24;\n\
+  --spice-tab-active: var(--spice-text);\n\
+}\n\
+.main-topBar-background { background-color: var(--spice-main); }\n";
+
+    #[test]
+    fn parses_user_css_vars_in_all_forms() {
+        let scheme = parse_user_css_vars(USER_CSS);
+        assert_eq!(scheme.get("text"), Some(&(255, 255, 255)));
+        assert_eq!(scheme.get("subtext"), Some(&(179, 179, 179)));
+        assert_eq!(scheme.get("main"), Some(&(32, 32, 32)));
+        assert_eq!(scheme.get("sidebar"), Some(&(0, 0, 0)));
+        assert_eq!(scheme.get("button"), Some(&(30, 215, 96)));
+        // Triplet form surfaces under the bare name.
+        assert_eq!(scheme.get("card"), Some(&(24, 24, 24)));
+        // var() references and usages contribute nothing.
+        assert!(!scheme.contains_key("tab-active"));
+        assert_eq!(scheme.len(), 6);
+    }
+
+    #[test]
+    fn user_css_overrides_color_ini_only_when_injected() {
+        let dir =
+            std::env::temp_dir().join(format!("rusfty-spicetify-css-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Themes/Sleek")).unwrap();
+        std::fs::write(dir.join("Themes/Sleek/color.ini"), COLORS).unwrap();
+        std::fs::write(dir.join("Themes/Sleek/user.css"), USER_CSS).unwrap();
+
+        // inject_css = 1 (CONFIG): user.css main overrides color.ini,
+        // and text stays white from the CSS declaration.
+        std::fs::write(dir.join("config.ini"), CONFIG).unwrap();
+        let (_, scheme) = load_theme(&dir).expect("theme loads");
+        // user.css (32) vence color.ini (18); card só existe no CSS.
+        assert_eq!(scheme.get("main"), Some(&(32, 32, 32)));
+        assert_eq!(scheme.get("card"), Some(&(24, 24, 24)));
+
+        // inject_css = 0: CSS inert, color.ini alone (card ausente).
+        std::fs::write(
+            dir.join("config.ini"),
+            CONFIG.replace("inject_css = 1", "inject_css = 0"),
+        )
+        .unwrap();
+        let (_, scheme) = load_theme(&dir).expect("theme loads");
+        assert_eq!(scheme.get("main"), Some(&(18, 18, 18)));
+        assert!(!scheme.contains_key("card"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
