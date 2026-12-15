@@ -1,0 +1,64 @@
+name: Quality
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked
+      - if: runner.os == 'Linux'
+        run: |
+          tool="$RUNNER_TEMP/appimagetool"
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$tool"
+          printf '%s  %s\n' ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$tool" | sha256sum -c
+          chmod 755 "$tool"
+          APPIMAGETOOL="$tool" ./scripts/package.sh
+      - if: runner.os == 'macOS'
+        run: |
+          ./scripts/package.sh
+          binary="$PWD/dist/rusfty-macos-$(uname -m)"
+          test "$(lipo -archs "$binary")" = "$(uname -m)"
+          profile="$(mktemp -d)"
+          trap 'rm -rf -- "$profile"' EXIT
+          mkdir "$profile/Desktop"
+          HOME="$profile" ./dist/install-macos.sh "$binary"
+          app="$profile/Applications/Rusfty.app"
+          plutil -lint "$app/Contents/Info.plist"
+          cmp "$binary" "$app/Contents/MacOS/rusfty"
+          cmp assets/rusfty.icns "$app/Contents/Resources/rusfty.icns"
+          test "$(readlink "$profile/Desktop/Rusfty.app")" = "$app"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo rustc --release --locked -- -C target-feature=+crt-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory dist
+          Copy-Item target/release/rusfty.exe,scripts/install-windows.ps1,assets/rusfty.ico dist
+          ./dist/install-windows.ps1
+          ./dist/install-windows.ps1
+          $target = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Rusfty\rusfty.exe'
+          if ((Get-FileHash dist/rusfty.exe).Hash -ne (Get-FileHash $target).Hash) {
+            throw 'O executável instalado difere do artefato.'
+          }
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in @('DesktopDirectory', 'Programs')) {
+            $path = Join-Path ([Environment]::GetFolderPath($folder)) 'Rusfty.lnk'
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or $shell.CreateShortcut($path).TargetPath -ne $target) {
+              throw "Atalho inválido em $folder"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rusfty-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error

@@ -1,0 +1,11 @@
+[package]
+name = "rusfty"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "=0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+rodio = { version = "=0.22.2", default-features = false, features = ["playback", "symphonia-all"] }
+
+[profile.release]
+strip = "symbols"

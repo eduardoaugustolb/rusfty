@@ -1,0 +1,54 @@
+# Arquitetura e roteiro
+
+O Rusfty é uma reimplementação em Rust do cliente desktop de referência:
+egui/eframe substitui o CEF que hospeda a XPUI, Rodio decodifica e reproduz
+o áudio, e o módulo `native` substitui o core nativo do cliente (login5,
+clienttoken, apresolve, dealer/Connect, spclient, áudio HLS). **Não** usa
+a Web API pública. Detalhes do protocolo inferido e dos limites estão em
+[native-client.md](native-client.md).
+
+Camadas atuais:
+
+- `src/main.rs` — janela, barra lateral de rotas (Início, Buscar, Sua
+  biblioteca, Arquivos locais), lista/fila e barra inferior do player.
+  A busca filtra a fila local por título/artista/álbum; a fila mantém a
+  ordem de inclusão e o avanço automático.
+- `src/playback.rs` — abre a saída de áudio uma vez, decodifica arquivos
+  locais, comunica o término uma vez e só troca a seleção após abertura
+  bem-sucedida.
+- `src/domain.rs` — tipos do domínio espelhando os módulos XPUI:
+  `Uri` (spotify:track/album/…), `Track`, `Queue`, `PlaybackState`.
+- `src/native/` — contrato `NativeClient`, estágios de bootstrap
+  (`AuthStage`) e constantes de endpoint observadas no ELF. Implementação
+  remota ainda é stub explícito (`NotImplemented`/`Unauthenticated`).
+
+## Próximas etapas
+
+1. Observar em execução, com conta própria em perfil descartável, a
+   sequência clienttoken → login5 → apresolve → dealer; registrar hosts e
+   formatos sem segredos em `docs/reference.md`.
+2. Implementar estágios nessa ordem, um por vez, cada um com teste sobre
+   fixture sintética (nunca token/credencial real em teste).
+3. Completar o player local: edição/reordenação da fila, persistência da
+   sessão e teclas multimídia.
+4. Portar as telas restantes do inventário XPUI (home, playlist,
+   miniplayer) observando estados vazios, falhas, atalhos, foco e
+   animações antes de desenhar; registrar cada observação na matriz.
+5. Em cada atualização da referência, registrar o novo hash, comparar a
+   estrutura dos artefatos e revisar apenas os contratos afetados
+   (endpoints, estágios de auth, rotas).
+
+## Gates
+
+O workflow executa formatação, Clippy com avisos tratados como erros,
+testes e build de distribuição em Linux, Windows e macOS. Execute os
+mesmos comandos localmente antes de enviar mudanças. Valide cada pacote
+em uma sessão limpa, abrindo um arquivo, pausando, retomando e conferindo
+o atalho no perfil de teste. Em Linux, valide X11 e Wayland para mudanças
+de janela ou renderização.
+
+O [procedimento de desempenho](performance.md) mede janela X11, memória
+PSS, CPU em repouso e tamanho do artefato no Linux. Para comparar versões
+ou clientes, registre arquitetura, compositor, resolução e cenário.
+Estenda a medição para reprodução, Wayland, GPU e a memória equivalente
+em outras plataformas antes de avaliar a meta completa.
