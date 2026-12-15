@@ -857,6 +857,10 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // Ring is the process-default TLS provider (see
+    // auth::ensure_crypto_provider); install before the engine
+    // worker or any ureq request can speak TLS. Idempotent.
+    native::auth::ensure_crypto_provider();
     let mut app = App::default();
     for arg in std::env::args_os().skip(1) {
         app.add(PathBuf::from(arg));
