@@ -26,6 +26,10 @@ Camadas atuais:
   Submódulos vindos do spotifast (MIT, `THIRD_PARTY_LICENSES.md`):
   `auth` (PKCE de playback síncrono), `credentials` (trait de credential
   store + memória/arquivo) e `models` (DTOs vendored). Issues #1–#5.
+  `login` (issue #2, original do Rusfty) orquestra o sign-in na UI:
+  thread dedicada dona do listener loopback/troca/persistência, com
+  cancelamento e outcome por canal — a troca real com conta própria
+  segue não verificada ao vivo.
   `player` (issue #5) é o engine librespot extraído do `player.rs` do
   spotifast — sessão/comandos/eventos/cluster, sem sink/vis/fastframe
   — sobre a 0.8.0 do crates.io, com sink rodio próprio e bridge de

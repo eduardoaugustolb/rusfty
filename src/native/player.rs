@@ -1465,16 +1465,33 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// The credential store rooted at the Rusfty config dir (the
+/// development file fallback of issue #3; see `credentials.rs`).
+pub fn playback_store() -> Option<Arc<dyn CredentialStore>> {
+    let dir = config_dir()?;
+    Some(Arc::new(FileStore::new(dir.join("credentials"))))
+}
+
+/// Spawn the engine worker and connect it with `token`, persisting
+/// refreshes through `store` under `generation`.
+pub fn spawn_connected(
+    token: StoredToken,
+    store: Arc<dyn CredentialStore>,
+    generation: u64,
+) -> Option<PlayerHandle> {
+    let dir = config_dir()?;
+    let handle = PlayerHandle::spawn(EngineConfig::new(dir.join("cache")));
+    handle.connect(token, Some(store), generation);
+    Some(handle)
+}
+
 /// Restore a saved playback grant from the development file store and
 /// start the engine on its worker thread. `None` when there is no
 /// saved grant: the app then stays fully local, as before.
 pub fn restore_handle() -> Option<PlayerHandle> {
-    let dir = config_dir()?;
-    let store = Arc::new(FileStore::new(dir.join("credentials")));
+    let store = playback_store()?;
     let lease = store.load(Slot::Playback)?;
-    let handle = PlayerHandle::spawn(EngineConfig::new(dir.join("cache")));
-    handle.connect(lease.token, Some(store), lease.generation);
-    Some(handle)
+    spawn_connected(lease.token, store, lease.generation)
 }
 
 #[cfg(test)]
@@ -1571,7 +1588,9 @@ mod tests {
             }
         ));
         assert_eq!(state.playback, Playback::Playing);
-        assert_eq!(state.position_now(), 5_000);
+        // Interpolated from wall-clock elapsed while playing, so the
+        // exact millisecond is racy; the position only advances.
+        assert!((5_000..5_100).contains(&state.position_now()));
         assert!(state.position_at.is_some());
 
         assert!(apply_event(
