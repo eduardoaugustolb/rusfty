@@ -7,6 +7,8 @@ mod domain;
 #[allow(dead_code)]
 mod native;
 mod playback;
+#[allow(dead_code)]
+mod spicetify;
 
 use domain::Track;
 use eframe::egui::{self, Color32, RichText};
@@ -395,7 +397,15 @@ fn main() -> eframe::Result {
         "Rusfty",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            // Optional Spicetify theme (config.ini + color.ini): applied
+            // only when a real install exists and replace_colors is on.
+            let visuals = spicetify::spicetify_dir()
+                .and_then(|dir| spicetify::load_theme(&dir))
+                .filter(|(_, scheme)| !scheme.is_empty())
+                .map_or_else(egui::Visuals::dark, |(_, scheme)| {
+                    spicetify::apply_theme(&egui::Visuals::dark(), &scheme)
+                });
+            cc.egui_ctx.set_visuals(visuals);
             Ok(Box::new(app))
         }),
     )

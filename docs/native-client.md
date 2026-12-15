@@ -20,8 +20,19 @@ Observado (`strings` do ELF de referência, hashes em `docs/reference.md`):
 | Áudio | `spclient.wg.spotify.com/sneaktables/v2/hls/4/{source_id}/master.m3u8` e `{file_id}/audio.m3u8` | Entrega HLS do áudio (substitui o streaming OGG clássico) |
 | Imagens | `https://i.scdn.co/image/…` | Capas por URL |
 
+Bootstrap de sessão mais curto já implementado a partir do
+[spotifast](https://github.com/crmne/spotifast) (MIT, ver
+`THIRD_PARTY_LICENSES.md`; issues #1–#5): `src/native/auth.rs` traz o
+grant PKCE de playback (identidade desktop + scope `streaming`, loopback
+síncrono) que o ecossistema librespot troca por credencial reutilizável,
+`src/native/credentials.rs` guarda esses grants atrás de uma trait de
+credential store (memória/arquivo 0600 de desenvolvimento; keystore do SO
+é a etapa seguinte), e `src/native/models.rs` traz os DTOs vendored do spotifast.
+Isso **não** substitui a observação do fluxo login5 puro abaixo — são
+duas vias de bootstrap distintas, registradas como decisão na issue #2.
+
 Inferido, **não** observado em execução: a ordem clienttoken → login5 →
-apresolve → dealer (`AuthStage` em `src/native/mod.rs`), os schemas
+apresolve → dealer (`AuthStage`), os schemas
 protobuf, o framing do dealer, os algoritmos dos desafios do clienttoken e
 o formato das chaves/licenças do HLS. Nada disso está implementado: o
 `StubNativeClient` falha explicitamente com `NotImplemented`/

@@ -12,7 +12,10 @@
 
 use crate::domain::{PlaybackState, Track, Uri};
 
+pub mod auth;
+pub mod credentials;
 pub mod endpoints;
+pub mod models;
 
 #[derive(Debug)]
 pub enum NativeError {

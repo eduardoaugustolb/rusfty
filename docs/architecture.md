@@ -21,6 +21,12 @@ Camadas atuais:
 - `src/native/` — contrato `NativeClient`, estágios de bootstrap
   (`AuthStage`) e constantes de endpoint observadas no ELF. Implementação
   remota ainda é stub explícito (`NotImplemented`/`Unauthenticated`).
+  Submódulos vindos do spotifast (MIT, `THIRD_PARTY_LICENSES.md`):
+  `auth` (PKCE de playback síncrono), `credentials` (trait de credential
+  store + memória/arquivo) e `models` (DTOs vendored). Issues #1–#5.
+- `src/spicetify/` — compatibilidade declarativa com Spicetify
+  (`config.ini` + temas `color.ini` → paleta egui); JS não é honrável
+  num hospedeiro sem DOM (ver [spicetify.md](spicetify.md), issue #6).
 
 ## Próximas etapas
 

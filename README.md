@@ -33,4 +33,6 @@ Os pacotes Linux usam glibc e ALSA da distribuição. Em hosts sem FUSE, execute
 - [Benchmark de inicialização, memória e CPU no Linux](docs/performance.md)
 - [Evidências da instalação de referência e matriz de fluxos](docs/reference.md)
 - [Protocolo do cliente nativo e roteiro de implementação](docs/native-client.md)
+- [Compatibilidade com Spicetify (config/temas; JS fora do hospedeiro)](docs/spicetify.md)
+- [Licenças de terceiros (spotifast MIT)](THIRD_PARTY_LICENSES.md)
 - [Contexto para agentes](AGENTS.md)
