@@ -9,6 +9,8 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
+pub mod extensions;
+
 /// One parsed `color.ini` scheme: Spicetify variable name → RGB.
 pub type ColorScheme = HashMap<String, (u8, u8, u8)>;
 

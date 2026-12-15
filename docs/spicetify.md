@@ -23,7 +23,7 @@ seria quebrar silenciosamente toda extensão existente.
 | Tema ativo aplicado na abertura quando `replace_colors = 1` | ✅ | `main.rs` carrega via `spicetify::load_theme`; ausência de install é estado normal (tema escuro padrão) |
 | Inventário de `Themes/`, `Extensions/*.js`, `CustomApps/` | ✅ (leitura) | `spicetify::inventory` |
 | Tema: `user.css` (variáveis) | ⚠️ Parcial | `parse_user_css_vars` extrai `--spice-*` (`#hex`, `rgb()`, tripletos `--spice-rgb-*`) e aplica sobre o `color.ini` — só quando `inject_css = 1`, como no oficial. Regras por classe não têm alvo em egui |
-| Extensões JS (`Spicetify.Player`, `CosmosAsync`, `Platform`…) | ❌ | Exigem renderer/DOM/React. Sem CEF não há hospedeiro; são inventariadas, nunca executadas nem fingidas |
+| Extensões JS (`Spicetify.Player`, `CosmosAsync`, `Platform`…) | ⚠️ Ports manuais | Sem renderer não executamos JS de terceiros. Em vez disso, portamos manualmente a lógica das extensões simples de API pública (`src/spicetify/extensions.rs`): **Keyboard Shortcuts** (espaço/setas/volume/mudo/tela cheia/copiar faixa) e **Auto-Skip** de faixas <30s, com toggles na sidebar. As demais são inventariadas, nunca executadas nem fingidas |
 | Custom Apps (JS+HTML+CSS como rota) | ❌ | Idem. Rotas equivalentes são nativas (`src/main.rs`) |
 | Marketplace e `spicetify apply/backup/restore` contra o Rusfty | ❌ | O CLI faz patch em `xpui.spa` do Spotify oficial; o Rusfty não distribui esse artefato |
 

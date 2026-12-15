@@ -51,6 +51,10 @@ struct App {
     volume: Option<u8>,
     scrub_position: Option<f64>,
     error: Option<String>,
+    extensions: spicetify::extensions::ExtensionsState,
+    muted_from: Option<u8>,
+    fullscreen: bool,
+    text_edit_focused: bool,
 }
 
 fn title(path: &Path) -> String {
@@ -110,19 +114,158 @@ impl App {
     }
 
     fn play(&mut self, index: usize) {
-        let Some(path) = self.queue.items[index].local_path.clone() else {
-            self.error = Some("Faixa remota indisponível: sessão nativa não autenticada.".into());
-            return;
-        };
-        let volume = f32::from(self.volume.unwrap_or(100)) / 100.0;
-        match self.playback.play(&path, volume) {
-            Ok(()) => {
-                self.scrub_position = None;
-                self.current = Some(index);
-                self.queue.current = Some(index);
-                self.error = None;
+        // Auto-skip port: tracks shorter than the threshold advance once
+        // per start; the loop walks to the first non-short track (or end).
+        let mut index = index;
+        loop {
+            let Some(path) = self.queue.items[index].local_path.clone() else {
+                self.error =
+                    Some("Faixa remota indisponível: sessão nativa não autenticada.".into());
+                return;
+            };
+            let volume = f32::from(self.volume.unwrap_or(100)) / 100.0;
+            match self.playback.play(&path, volume) {
+                Ok(()) => {
+                    self.scrub_position = None;
+                    self.current = Some(index);
+                    self.queue.current = Some(index);
+                    self.error = None;
+                }
+                Err(error) => {
+                    self.error = Some(format!("Falha ao reproduzir — {error}"));
+                    return;
+                }
             }
-            Err(error) => self.error = Some(format!("Falha ao reproduzir — {error}")),
+            let duration = self.playback.track.as_ref().and_then(|t| t.duration);
+            if self.extensions.auto_skip_short
+                && spicetify::extensions::should_auto_skip(
+                    duration,
+                    spicetify::extensions::AUTO_SKIP_THRESHOLD,
+                    false,
+                )
+                && let Some(next) = self.next_index()
+            {
+                index = next;
+                continue;
+            }
+            break;
+        }
+    }
+
+    fn apply_extension_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: spicetify::extensions::ExtensionAction,
+    ) {
+        use spicetify::extensions::ExtensionAction;
+        match action {
+            ExtensionAction::TogglePlayPause => {
+                if let (Some(index), Some(track)) = (self.current, &self.playback.track) {
+                    if track.player.empty() {
+                        self.play(index);
+                    } else if track.player.is_paused() {
+                        track.player.play();
+                    } else {
+                        track.player.pause();
+                    }
+                }
+            }
+            ExtensionAction::Next => {
+                if let Some(next) = self.next_index() {
+                    self.play(next);
+                }
+            }
+            ExtensionAction::Previous => {
+                if let Some(prev) = self.queue.previous_index() {
+                    self.play(prev);
+                }
+            }
+            ExtensionAction::SeekBy(secs) => {
+                if let Some(track) = &self.playback.track {
+                    let pos = track.player.get_pos().as_secs_f64() + secs as f64;
+                    let max = track.duration.map_or(f64::INFINITY, |d| d.as_secs_f64());
+                    let target = Duration::from_secs_f64(pos.clamp(0.0, max));
+                    if let Err(error) = track.player.try_seek(target) {
+                        self.error = Some(format!("Falha ao mudar a posição — {error}"));
+                    }
+                }
+            }
+            ExtensionAction::VolumeBy(delta) => {
+                let current = i16::from(self.volume.unwrap_or(100));
+                let volume = (current + i16::from(delta)).clamp(0, 100) as u8;
+                self.volume = Some(volume);
+                if delta > 0 {
+                    self.muted_from = None;
+                }
+                if let Some(track) = &self.playback.track {
+                    track.player.set_volume(f32::from(volume) / 100.0);
+                }
+            }
+            ExtensionAction::ToggleMute => {
+                let current = self.volume.unwrap_or(100);
+                let volume = if current == 0 {
+                    self.muted_from.take().unwrap_or(100)
+                } else {
+                    self.muted_from = Some(current);
+                    0
+                };
+                self.volume = Some(volume);
+                if let Some(track) = &self.playback.track {
+                    track.player.set_volume(f32::from(volume) / 100.0);
+                }
+            }
+            ExtensionAction::ToggleFullscreen => {
+                self.fullscreen = !self.fullscreen;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            ExtensionAction::CopyTrackInfo => {
+                if let Some(index) = self.current {
+                    let track = &self.queue.items[index];
+                    let text = if track.artists.is_empty() {
+                        track.title.clone()
+                    } else {
+                        format!("{} — {}", track.title, track.artists.join(", "))
+                    };
+                    ctx.copy_text(text);
+                }
+            }
+        }
+    }
+
+    fn handle_extension_keys(&mut self, ctx: &egui::Context) {
+        if !self.extensions.keyboard_shortcuts {
+            return;
+        }
+        let any_focused = ctx.memory(|memory| memory.focused().is_some());
+        let pressed: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (key, modifiers) in pressed {
+            let Some(action) = spicetify::extensions::translate_key(
+                key,
+                modifiers,
+                self.text_edit_focused,
+                any_focused,
+            ) else {
+                continue;
+            };
+            ctx.input_mut(|input| {
+                input.consume_key(modifiers, key);
+            });
+            self.apply_extension_action(ctx, action);
+            break;
         }
     }
 
@@ -197,10 +340,23 @@ impl App {
                 ui.label(
                     "Catálogo remoto depende do protocolo nativo (ver docs/native-client.md).",
                 );
+                ui.separator();
+                ui.label("Extensões (ports nativos)");
+                ui.checkbox(
+                    &mut self.extensions.keyboard_shortcuts,
+                    "Atalhos de teclado",
+                );
+                ui.checkbox(
+                    &mut self.extensions.auto_skip_short,
+                    "Pular faixas curtas (<30s)",
+                );
             });
     }
 
     fn show_route(&mut self, ui: &mut egui::Ui) {
+        // Recomputed every frame by the routes that own text fields;
+        // routes without one must not inherit a stale focused flag.
+        self.text_edit_focused = false;
         match self.route {
             Route::Home => {
                 ui.heading("Início");
@@ -211,10 +367,11 @@ impl App {
             }
             Route::Search => {
                 ui.heading("Buscar");
-                ui.add(
+                let search = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .hint_text("Buscar na fila local (título, artista, álbum)"),
                 );
+                self.text_edit_focused = search.has_focus();
                 ui.label(
                     "A busca no catálogo remoto usa o protocolo nativo (spclient) e ainda não está ligada.",
                 );
@@ -240,10 +397,12 @@ impl App {
             }
             Route::LocalFiles => {
                 ui.heading("Arquivos locais");
+                let mut path_focused = false;
                 ui.horizontal(|ui| {
                     let path = ui.add(
                         egui::TextEdit::singleline(&mut self.path).hint_text("Caminho do arquivo"),
                     );
+                    path_focused = path.has_focus();
                     let enter = path.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.button("Adicionar").clicked() || enter {
                         self.add(PathBuf::from(self.path.trim()));
@@ -253,9 +412,10 @@ impl App {
                     }
                 });
                 ui.add_space(12.0);
-                ui.add(
+                let query = ui.add(
                     egui::TextEdit::singleline(&mut self.query).hint_text("Buscar na biblioteca"),
                 );
+                self.text_edit_focused = path_focused || query.has_focus();
                 ui.separator();
                 self.show_track_list(ui);
             }
@@ -265,6 +425,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.handle_extension_keys(ctx);
         for file in ctx.input(|input| input.raw.dropped_files.clone()) {
             if let Some(path) = file.path {
                 self.add(path);
@@ -291,7 +452,20 @@ impl eframe::App for App {
                     {
                         self.play(index - 1);
                     }
-                    if let Some(track) = &self.playback.track {
+                    if self.playing_remote {
+                        let label = match &self.remote_state {
+                            Some(state) if state.playback == EnginePlayback::Playing => "Pausar",
+                            Some(state) if state.playback == EnginePlayback::Loading => {
+                                "Carregando…"
+                            }
+                            _ => "Reproduzir",
+                        };
+                        if ui.button(label).clicked()
+                            && let Some(handle) = &self.remote
+                        {
+                            handle.toggle();
+                        }
+                    } else if let Some(track) = &self.playback.track {
                         let player = &track.player;
                         let ended = player.empty();
                         let paused = player.is_paused();
@@ -317,24 +491,84 @@ impl eframe::App for App {
                         .clicked()
                         && let Some(next) = next
                     {
-                        self.play(next);
+                        if self.playing_remote {
+                            if let Some(handle) = &self.remote {
+                                handle.next();
+                            }
+                        } else {
+                            self.play(next);
+                        }
                     }
                     let mut volume = self.volume.unwrap_or(100);
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut volume, 0..=100)
-                                .text("Volume")
-                                .suffix("%"),
-                        )
-                        .changed()
-                    {
+                    let volume_slider = ui.add(
+                        egui::Slider::new(&mut volume, 0..=100)
+                            .text("Volume")
+                            .suffix("%"),
+                    );
+                    if volume_slider.changed() {
                         self.volume = Some(volume);
-                        if let Some(track) = &self.playback.track {
+                        if self.playing_remote {
+                            if let Some(handle) = &self.remote {
+                                if volume_slider.dragged() {
+                                    handle.preview_volume(volume);
+                                } else {
+                                    handle.set_volume(volume);
+                                }
+                            }
+                        } else if let Some(track) = &self.playback.track {
                             track.player.set_volume(f32::from(volume) / 100.0);
                         }
                     }
+                    if volume_slider.drag_stopped()
+                        && self.playing_remote
+                        && let Some(handle) = &self.remote
+                    {
+                        handle.set_volume(volume);
+                    }
                 });
-                if let Some(track) = &self.playback.track {
+                if self.playing_remote {
+                    if let Some(state) = &self.remote_state
+                        && let Some(track) = &state.track
+                    {
+                        if track.duration_ms > 0 {
+                            let duration = Duration::from_millis(u64::from(track.duration_ms));
+                            let mut seconds = self
+                                .scrub_position
+                                .unwrap_or(f64::from(state.position_now()) / 1000.0);
+                            let slider = ui.add_enabled(
+                                !duration.is_zero(),
+                                egui::Slider::new(&mut seconds, 0.0..=duration.as_secs_f64())
+                                    .show_value(false)
+                                    .text("Posição"),
+                            );
+                            if slider.dragged() {
+                                self.scrub_position = Some(seconds);
+                            } else if slider.changed() || slider.drag_stopped() {
+                                self.scrub_position = None;
+                                if let Some(handle) = &self.remote {
+                                    let position_ms =
+                                        Duration::from_secs_f64(seconds).as_millis();
+                                    handle.seek_ms(
+                                        u32::try_from(position_ms).unwrap_or(u32::MAX),
+                                    );
+                                }
+                            }
+                            ui.label(format!(
+                                "{} / {}",
+                                clock(self.scrub_position.map_or_else(
+                                    || Duration::from_millis(u64::from(state.position_now())),
+                                    Duration::from_secs_f64,
+                                )),
+                                clock(duration)
+                            ));
+                        } else {
+                            ui.label(format!(
+                                "Posição · {}",
+                                clock(Duration::from_millis(u64::from(state.position_now())))
+                            ));
+                        }
+                    }
+                } else if let Some(track) = &self.playback.track {
                     let elapsed = track.player.get_pos();
                     if let Some(duration) = track.duration {
                         let mut seconds = self.scrub_position.unwrap_or(elapsed.as_secs_f64());
@@ -389,6 +623,9 @@ fn main() -> eframe::Result {
     for arg in std::env::args_os().skip(1) {
         app.add(PathBuf::from(arg));
     }
+    // Native engine (issue #5): starts only when a playback grant was
+    // saved in the credential store; otherwise the app stays local.
+    app.remote = native::player::restore_handle();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([780.0, 520.0]),
         ..Default::default()
