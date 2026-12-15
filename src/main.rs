@@ -13,6 +13,7 @@ mod spicetify;
 use domain::Track;
 use eframe::egui::{self, Color32, RichText};
 use native::StubNativeClient;
+use native::player::{EngineEvent, EngineState, Playback as EnginePlayback, PlayerHandle};
 use playback::Playback;
 use std::{
     path::{Path, PathBuf},
@@ -48,6 +49,12 @@ struct App {
     path: String,
     current: Option<usize>,
     playback: Playback,
+    /// Native (librespot) engine, when a saved playback grant exists.
+    remote: Option<PlayerHandle>,
+    remote_state: Option<EngineState>,
+    /// The audible source of the current selection: engine (true) or
+    /// the local rodio pipeline (false).
+    playing_remote: bool,
     volume: Option<u8>,
     scrub_position: Option<f64>,
     error: Option<String>,
@@ -113,11 +120,91 @@ impl App {
         self.queue.next_index()
     }
 
+    fn pause_remote_if_playing(&mut self) {
+        let playing = self.playing_remote
+            && self
+                .remote_state
+                .as_ref()
+                .is_some_and(|state| state.playback == EnginePlayback::Playing);
+        if playing && let Some(handle) = &self.remote {
+            handle.toggle();
+        }
+    }
+
+    /// Drain engine events and refresh the snapshot. Runs on the UI
+    /// thread but never blocks: the worker owns the session/network.
+    fn poll_remote(&mut self) {
+        let Some(handle) = &self.remote else {
+            return;
+        };
+        for event in handle.poll_events() {
+            match event {
+                EngineEvent::Failed(message) => self.error = Some(message),
+                EngineEvent::RemoteVolume { volume, .. } => {
+                    self.volume = Some(u8::try_from(volume.min(100)).unwrap_or(100));
+                }
+                EngineEvent::State(_) | EngineEvent::SessionEnded | EngineEvent::RemoteChanged => {}
+            }
+        }
+        let snapshot = handle.snapshot();
+        // The engine advancing its own queue (next, gapless, or another
+        // device taking over) moves the selection with it — but only
+        // while the engine is the audible source.
+        if self.playing_remote
+            && let Some(track) = &snapshot.track
+            && let Some(position) = self
+                .queue
+                .items
+                .iter()
+                .position(|item| item.uri.as_ref().is_some_and(|u| u.as_str() == track.uri))
+        {
+            self.current = Some(position);
+            self.queue.current = Some(position);
+        }
+        self.remote_state = Some(snapshot);
+    }
+
     fn play(&mut self, index: usize) {
         // Auto-skip port: tracks shorter than the threshold advance once
         // per start; the loop walks to the first non-short track (or end).
         let mut index = index;
         loop {
+            // Remote rows go to the librespot engine. Auto-skip-short
+            // below is a local-file concern (durations there come from
+            // the decoder; Spirc advances its own queue), so the
+            // engine path returns without entering that loop.
+            if self.queue.items[index].local_path.is_none() {
+                if self.queue.items[index].uri.is_none() {
+                    self.error =
+                        Some("Faixa sem origem tocável: nem arquivo local, nem URI remota.".into());
+                    return;
+                }
+                // The local pipeline must not keep sounding underneath.
+                if let Some(track) = &self.playback.track {
+                    track.player.stop();
+                }
+                match &self.remote {
+                    Some(handle) => match handle.load_queue(&self.queue, index) {
+                        Ok(()) => {
+                            self.scrub_position = None;
+                            self.current = Some(index);
+                            self.queue.current = Some(index);
+                            self.playing_remote = true;
+                            self.error = None;
+                        }
+                        Err(error) => {
+                            self.error = Some(format!("Falha ao reproduzir — {error}"));
+                        }
+                    },
+                    None => {
+                        self.error = Some(
+                            "Faixa remota indisponível: sessão nativa não autenticada.".into(),
+                        );
+                    }
+                }
+                return;
+            }
+            self.pause_remote_if_playing();
             let Some(path) = self.queue.items[index].local_path.clone() else {
                 self.error =
                     Some("Faixa remota indisponível: sessão nativa não autenticada.".into());
@@ -129,6 +216,7 @@ impl App {
                     self.scrub_position = None;
                     self.current = Some(index);
                     self.queue.current = Some(index);
+                    self.playing_remote = false;
                     self.error = None;
                 }
                 Err(error) => {
@@ -160,7 +248,11 @@ impl App {
         use spicetify::extensions::ExtensionAction;
         match action {
             ExtensionAction::TogglePlayPause => {
-                if let (Some(index), Some(track)) = (self.current, &self.playback.track) {
+                if self.playing_remote {
+                    if let Some(handle) = &self.remote {
+                        handle.toggle();
+                    }
+                } else if let (Some(index), Some(track)) = (self.current, &self.playback.track) {
                     if track.player.empty() {
                         self.play(index);
                     } else if track.player.is_paused() {
@@ -181,7 +273,20 @@ impl App {
                 }
             }
             ExtensionAction::SeekBy(secs) => {
-                if let Some(track) = &self.playback.track {
+                if self.playing_remote {
+                    if let (Some(handle), Some(state)) = (&self.remote, &self.remote_state)
+                        && let Some(track) = &state.track
+                    {
+                        let pos = state.position_now().div_ceil(1000) as i64 + secs;
+                        let max = i64::from(track.duration_ms.div_ceil(1000));
+                        let target = if max > 0 {
+                            pos.clamp(0, max)
+                        } else {
+                            pos.max(0)
+                        };
+                        handle.seek_ms(u32::try_from((target * 1000).max(0)).unwrap_or(u32::MAX));
+                    }
+                } else if let Some(track) = &self.playback.track {
                     let pos = track.player.get_pos().as_secs_f64() + secs as f64;
                     let max = track.duration.map_or(f64::INFINITY, |d| d.as_secs_f64());
                     let target = Duration::from_secs_f64(pos.clamp(0.0, max));
@@ -197,7 +302,11 @@ impl App {
                 if delta > 0 {
                     self.muted_from = None;
                 }
-                if let Some(track) = &self.playback.track {
+                if self.playing_remote {
+                    if let Some(handle) = &self.remote {
+                        handle.set_volume(volume);
+                    }
+                } else if let Some(track) = &self.playback.track {
                     track.player.set_volume(f32::from(volume) / 100.0);
                 }
             }
@@ -210,7 +319,11 @@ impl App {
                     0
                 };
                 self.volume = Some(volume);
-                if let Some(track) = &self.playback.track {
+                if self.playing_remote {
+                    if let Some(handle) = &self.remote {
+                        handle.set_volume(volume);
+                    }
+                } else if let Some(track) = &self.playback.track {
                     track.player.set_volume(f32::from(volume) / 100.0);
                 }
             }
@@ -335,7 +448,28 @@ impl App {
                     ui.colored_label(Color32::LIGHT_RED, error);
                 }
                 ui.add_space(8.0);
-                ui.label("Sessão nativa: não autenticada");
+                if self.remote.is_some() {
+                    match &self.remote_state {
+                        Some(state) if state.connected => {
+                            if state.username.is_empty() {
+                                ui.label("Engine nativa: conectada");
+                            } else {
+                                ui.label(format!("Engine nativa: {}", state.username));
+                            }
+                        }
+                        Some(state) if state.error.is_some() => {
+                            ui.label(format!(
+                                "Engine nativa: {}",
+                                state.error.as_deref().unwrap_or_default()
+                            ));
+                        }
+                        _ => {
+                            ui.label("Engine nativa: conectando…");
+                        }
+                    }
+                } else {
+                    ui.label("Sessão nativa: não autenticada");
+                }
                 ui.label(format!("Etapa do protocolo: {:?}", self.native.stage));
                 ui.label(
                     "Catálogo remoto depende do protocolo nativo (ver docs/native-client.md).",
@@ -425,6 +559,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll_remote();
         self.handle_extension_keys(ctx);
         for file in ctx.input(|input| input.raw.dropped_files.clone()) {
             if let Some(path) = file.path {
@@ -546,11 +681,8 @@ impl eframe::App for App {
                             } else if slider.changed() || slider.drag_stopped() {
                                 self.scrub_position = None;
                                 if let Some(handle) = &self.remote {
-                                    let position_ms =
-                                        Duration::from_secs_f64(seconds).as_millis();
-                                    handle.seek_ms(
-                                        u32::try_from(position_ms).unwrap_or(u32::MAX),
-                                    );
+                                    let position_ms = Duration::from_secs_f64(seconds).as_millis();
+                                    handle.seek_ms(u32::try_from(position_ms).unwrap_or(u32::MAX));
                                 }
                             }
                             ui.label(format!(
@@ -612,7 +744,12 @@ impl eframe::App for App {
             ui.add_space(16.0);
             self.show_route(ui);
         });
-        if self.playback.needs_update() {
+        let remote_playing = self.playing_remote
+            && self
+                .remote_state
+                .as_ref()
+                .is_some_and(|state| state.playback == EnginePlayback::Playing);
+        if self.playback.needs_update() || remote_playing {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
     }

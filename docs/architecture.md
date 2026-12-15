@@ -5,7 +5,9 @@ egui/eframe substitui o CEF que hospeda a XPUI, Rodio decodifica e reproduz
 o áudio, e o módulo `native` substitui o core nativo do cliente (login5,
 clienttoken, apresolve, dealer/Connect, spclient, áudio HLS). **Não** usa
 a Web API pública. Detalhes do protocolo inferido e dos limites estão em
-[native-client.md](native-client.md).
+[native-client.md](native-client.md). A reprodução remota roda sobre
+librespot (issue #5) atrás de uma bridge com thread dedicada; o
+catálogo spclient/login5 puro segue pendente de observação.
 
 Camadas atuais:
 
@@ -24,6 +26,10 @@ Camadas atuais:
   Submódulos vindos do spotifast (MIT, `THIRD_PARTY_LICENSES.md`):
   `auth` (PKCE de playback síncrono), `credentials` (trait de credential
   store + memória/arquivo) e `models` (DTOs vendored). Issues #1–#5.
+  `player` (issue #5) é o engine librespot extraído do `player.rs` do
+  spotifast — sessão/comandos/eventos/cluster, sem sink/vis/fastframe
+  — sobre a 0.8.0 do crates.io, com sink rodio próprio e bridge de
+  thread/canais; decisão crates.io-vs-fork em `native-client.md`.
 - `src/spicetify/` — compatibilidade declarativa com Spicetify
   (`config.ini` + temas `color.ini` → paleta egui); JS não é honrável
   num hospedeiro sem DOM (ver [spicetify.md](spicetify.md), issue #6).

@@ -7,6 +7,15 @@ Os seguintes arquivos foram extraídos/adaptados de [crmne/spotifast](https://gi
 - `src/native/auth.rs` — adaptado de `src/auth.rs` (edição síncrona, sem tokio)
 - `src/native/credentials.rs` — adaptado de `src/credentials.rs` (trait síncrona, slots playback/personal)
 - `src/native/models.rs` — vendored de `src/api/models.rs` (DTOs; poda incremental, issue #4)
+- `src/native/player.rs` — miolo extraído de `src/player.rs` (sessão/comandos/eventos/cluster; sem sink/vis/fastframe, issue #5)
+
+## librespot 0.8.0 — crates `librespot-*` (MIT)
+
+Dependências crates.io `librespot-audio`, `librespot-connect`,
+`librespot-core`, `librespot-metadata`, `librespot-oauth`,
+`librespot-playback` e `librespot-protocol` 0.8.0, sob a licença MIT
+dos projetos librespot (ver o `license = "MIT"` de cada crate). São
+usadas como bibliotecas, sem patch git para forks.
 
 Copyright (c) 2026 Carmine Paolino
 

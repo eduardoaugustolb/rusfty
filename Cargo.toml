@@ -13,6 +13,24 @@ ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 egui = { version = "=0.33.3", default-features = false }
 eframe = { version = "=0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 rodio = { version = "=0.22.2", default-features = false, features = ["playback", "symphonia-all"] }
+# Engine de playback nativo (issue #5): crates.io 0.8.0 publicado, sem
+# patch git para o fork crmne/librespot — ver docs/native-client.md.
+# Sem backend de áudio do librespot: o sink é o nosso, sobre rodio 0.22.
+librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-playback = { version = "0.8", default-features = false }
+librespot-connect = { version = "0.8", default-features = false }
+librespot-metadata = { version = "0.8", default-features = false }
+librespot-protocol = { version = "0.8", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
+futures-util = "0.3"
+sha1 = "0.10"
+
+[build-dependencies]
+# Pin for librespot-core 0.8.0's build script: vergen-gitcl 1.0.8 with
+# vergen 9.1.0 does not compile (incompatible vergen-lib traits). =9.0.6
+# is the same fix the crmne/librespot fork carries. Resolver-only pin;
+# rusfty itself has no build script.
+vergen = "=9.0.6"
 
 [profile.release]
 strip = "symbols"

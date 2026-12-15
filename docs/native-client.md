@@ -38,6 +38,59 @@ o formato das chaves/licenças do HLS. Nada disso está implementado: o
 `StubNativeClient` falha explicitamente com `NotImplemented`/
 `Unauthenticated` em vez de chutar payloads.
 
+## Engine de playback nativo (issue #5)
+
+`src/native/player.rs` extrai o miolo de `spotifast/src/player.rs`
+(MIT): sessão librespot, comandos (play/pause/next/previous/seek/
+volume/shuffle/repeat/transfer/load), dobra de `PlayerEvent`s em
+snapshot (`EngineState`, com `position_now` interpolado) e o watcher
+de cluster do Connect para mudanças de outros dispositivos. Uma
+thread dedicada (`rusfty-player`) dona um runtime tokio e o engine;
+a UI só envia comandos por canal unbounded e faz polling de
+eventos/snapshot — nunca bloqueia na rede nem no dispositivo de
+áudio. Arquivos locais continuam no pipeline rodio atual como
+fallback offline: `LoadSpec::from_queue` mapeia só as linhas remotas
+(URI `track`/`episode`) da `domain::Queue`, e selecionar uma linha
+local permanece no caminho rodio. O sink de áudio é próprio e fino,
+sobre o rodio 0.22 já usado localmente (falha de dispositivo vira
+`Err` na thread do player, nunca panic) — sem o `sink` fastframe, o
+tap `vis`/EQ/limiter do spotifast, e sem backend embutido do
+librespot (que puxaria um segundo rodio 0.21/cpal).
+
+**decisão crates.io vs fork (avaliada na issue #5).** Base:
+`librespot-* 0.8.0` publicado no crates.io, sem patch git. O fork
+`crmne/librespot@4605310` adiciona sobre a 0.8.0: controles de fila
+no Spirc (`clear_queue`/`add_to_queue`/`remove_next_track`), evento
+distinto de audio-key recusada, `normalisation_report` (para os
+visualizadores), snapshot de playback desconectado
+(`disconnected_playback`/`restore_playback`), setup de socket dentro
+do timeout do AP e leituras em faixa da playlist — correções de
+Soloist/EQ/visualizador úteis ao spotifast, mas fora do miolo mínimo
+aqui. O custo do fork (dependência git fixada por rev em todo build,
+superfície de proveniência extra) não se paga sem um consumidor
+dessas APIs; quando edição de fila ou retomada por snapshot forem
+requeridas, o caminho é replicar o arranjo do spotifast
+(`version = "0.8"` + `[patch.crates-io]` para o rev) e reavaliar.
+Único resíduo da divergência: o build script da 0.8.0 publicada não
+compila com `vergen-gitcl 1.0.8` + `vergen 9.1.0`; o `Cargo.toml`
+fixa `vergen = "=9.0.6"` em build-deps, o mesmo pin que o fork
+carrega (pin só de resolução — o Rusfty não tem build script).
+
+Credencial: o grant de playback (`credentials::Slot::Playback`,
+issue #3) vira credencial librespot só-token
+(`Credentials::with_access_token`); o access point devolve o nome da
+conta, dispensando o vínculo com conta da Web API que o spotifast
+precisa para grants reutilizáveis. Antes de conectar, o worker
+renova o grant se perto de expirar (`auth::refresh`, issue #2) e
+persiste a rotação pelo `CredentialStore` sob a geração do lease.
+`SessionEnded` dispara uma tentativa de reconexão com retomada da
+faixa interrompida (sem loop de backoff). O engine arranca no boot
+apenas quando há grant salvo no store (fallback de arquivo 0600 de
+desenvolvimento); sem grant, o app permanece local, como antes.
+Playback real exige conta Premium própria: **não verificado ao
+vivo** — os testes usam fixtures sintéticas (dobra de eventos,
+mapeamento de fila, bridge pré-conexão), conforme a issue.
+
 ## Arquitetura-alvo
 
 ```
@@ -54,9 +107,10 @@ egui (telas: Início, Buscar, Sua biblioteca, Arquivos locais, miniplayer)
 ```
 
 Fontes de faixa têm duas origens atrás da mesma fila: arquivos locais
-(já funcionando via `src/playback.rs`) e faixas remotas do protocolo
-nativo (pendentes). O player local continua sendo o fallback offline e o
-banco de testes do pipeline de áudio.
+(já funcionando via `src/playback.rs`) e faixas remotas, que a engine
+librespot da seção acima reproduz quando há sessão (convivendo com o
+fallback local por seleção). O player local continua sendo o fallback
+offline e o banco de testes do pipeline de áudio.
 
 ## Ordem de implementação (cada etapa exige observação da própria sessão)
 

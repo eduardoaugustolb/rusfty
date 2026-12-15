@@ -52,7 +52,7 @@
 | Coleção de músicas (`xpui-routes-collection-songs.js`) | Módulo identificado | Pendente (requer sessão nativa) |
 | Arquivos locais (`xpui-routes-collection-local-files.js`) | Módulo identificado | Lista local funcional (incluir, buscar, tocar) |
 | Playlist (`xpui-routes-playlist.js`) | Módulo identificado | Pendente (playlist v2 via spclient) |
-| Reprodução | Dealer/Connect + áudio HLS `sneaktables` | Player local (rodio) funcional; remoto pendente |
+| Reprodução | Dealer/Connect + áudio HLS `sneaktables` | Player local (rodio) funcional; remoto via engine librespot (`src/native/player.rs`, issue #5) com bridge de thread — não verificado ao vivo sem conta Premium própria |
 | Fila | Estado via dealer | Avanço local na ordem de inclusão |
 | Miniplayer (`xpui-pip-mini-player.js`) | Referências a `documentPictureInPicture` e comandos de transporte | Pendente |
 | Sincronização/animações | Observação em execução pendente | Pendente |

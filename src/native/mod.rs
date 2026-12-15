@@ -16,6 +16,7 @@ pub mod auth;
 pub mod credentials;
 pub mod endpoints;
 pub mod models;
+pub mod player;
 
 #[derive(Debug)]
 pub enum NativeError {
