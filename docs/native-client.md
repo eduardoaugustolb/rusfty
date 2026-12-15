@@ -84,6 +84,14 @@ compila com `vergen-gitcl 1.0.8` + `vergen 9.1.0`; o `Cargo.toml`
 fixa `vergen = "=9.0.6"` em build-deps, o mesmo pin que o fork
 carrega (pin só de resolução — o Rusfty não tem build script).
 
+Provider TLS: ring, instalado como default do processo
+(`auth::ensure_crypto_provider`). A feature `rustls` do ureq fixa o
+provider aws-lc, cujos objetos C não linkam sob MSVC `+crt-static`
+(erros `LNK2019 __imp_*` no empacote Windows — falha pré-existente à
+engine, desde a adoção do ureq). Por isso o ureq roda com
+`rustls-no-provider` + `rustls-webpki-roots` e quem instala o
+provider é o Rusfty, cobrindo também a stack do librespot.
+
 Credencial: o grant de playback (`credentials::Slot::Playback`,
 issue #3) vira credencial librespot só-token
 (`Credentials::with_access_token`); o access point devolve o nome da

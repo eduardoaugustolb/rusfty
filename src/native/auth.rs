@@ -361,7 +361,25 @@ impl std::fmt::Display for TokenEndpointError {
 
 impl std::error::Error for TokenEndpointError {}
 
+/// Install the ring CryptoProvider as the process default, once.
+/// ureq runs with `rustls-no-provider` (its `rustls` feature pins the
+/// aws-lc provider, which does not link under MSVC `+crt-static` on
+/// Windows), and the librespot stack likewise relies on a process
+/// default provider. Call before any TLS use; safe to repeat.
+pub fn ensure_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // `default_provider` is deprecated upstream only because ring
+        // lacks post-quantum key exchange; the endpoints spoken here
+        // do not require it, and ring is the provider that links
+        // under MSVC `+crt-static` (aws-lc does not). Deliberate.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 fn token_agent() -> ureq::Agent {
+    ensure_crypto_provider();
     ureq::Agent::new_with_config(
         ureq::config::Config::builder()
             .http_status_as_error(false)
