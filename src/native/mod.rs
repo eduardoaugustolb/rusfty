@@ -15,6 +15,7 @@ use crate::domain::{PlaybackState, Track, Uri};
 pub mod auth;
 pub mod credentials;
 pub mod endpoints;
+pub mod http;
 pub mod login;
 pub mod models;
 pub mod player;

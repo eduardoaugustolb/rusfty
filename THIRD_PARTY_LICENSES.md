@@ -6,6 +6,7 @@ Os seguintes arquivos foram extraídos/adaptados de [crmne/spotifast](https://gi
 
 - `src/native/auth.rs` — adaptado de `src/auth.rs` (edição síncrona, sem tokio)
 - `src/native/credentials.rs` — adaptado de `src/credentials.rs` (trait síncrona, slots playback/personal)
+- `src/native/http.rs` — adaptado de `src/http.rs` (edição síncrona sobre ureq; `ProxyConfig` mínimo próprio, issue #9)
 - `src/native/models.rs` — vendored de `src/api/models.rs` (DTOs; poda incremental, issue #4)
 - `src/native/player.rs` — miolo extraído de `src/player.rs` (sessão/comandos/eventos/cluster; sem sink/vis/fastframe, issue #5)
 

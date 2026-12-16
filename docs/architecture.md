@@ -27,7 +27,10 @@ Camadas atuais:
   `auth` (PKCE de playback síncrono), `credentials` (trait de credential
   store; memória para testes, `OsKeyringStore` no keyring do SO via crate
   `keyring` como primário e arquivo 0600 como fallback de
-  desenvolvimento/runtime, issue #3) e `models` (DTOs vendored).
+  desenvolvimento/runtime, issue #3), `models` (DTOs vendored) e
+  `http` (agente ureq síncrono dedicado com `ProxyConfig` mínimo,
+  classificação pura de status e parse JSON puro, ainda sem consumo
+  pela UI/player — parte 1/3 da issue #4, issue #9).
   Issues #1–#5.
   `login` (issue #2, original do Rusfty) orquestra o sign-in na UI:
   thread dedicada dona do listener loopback/troca/persistência, com
