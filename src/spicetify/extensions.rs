@@ -31,37 +31,25 @@ pub enum ExtensionAction {
 /// Space only acts when no widget holds focus (so buttons and text
 /// fields keep their native behaviour); every other shortcut is inert
 /// while the user is typing in a text field.
+///
+/// This is the extension layer of the single pure map in
+/// `crate::shortcuts` (issue #14): it delegates to
+/// `Layer::Extension`, so behaviour here is unchanged. Always-on
+/// player transport (Space without focus, Ctrl+arrows) lives in
+/// `Layer::AlwaysOn` and does not depend on this toggle.
 pub fn translate_key(
     key: egui::Key,
     modifiers: egui::Modifiers,
     text_focused: bool,
     any_widget_focused: bool,
 ) -> Option<ExtensionAction> {
-    use egui::Key::*;
-    if modifiers.command || modifiers.alt {
-        // Ctrl/Cmd shortcuts belong to the OS/app, except the
-        // copy-track chord handled below.
-        if modifiers.command && modifiers.shift && key == C {
-            return Some(ExtensionAction::CopyTrackInfo);
-        }
-        return None;
-    }
-    if text_focused {
-        return None;
-    }
-    let action = match key {
-        Space if !any_widget_focused => ExtensionAction::TogglePlayPause,
-        ArrowRight if modifiers.ctrl => ExtensionAction::Next,
-        ArrowLeft if modifiers.ctrl => ExtensionAction::Previous,
-        ArrowRight => ExtensionAction::SeekBy(10),
-        ArrowLeft => ExtensionAction::SeekBy(-10),
-        ArrowUp => ExtensionAction::VolumeBy(10),
-        ArrowDown => ExtensionAction::VolumeBy(-10),
-        M => ExtensionAction::ToggleMute,
-        F => ExtensionAction::ToggleFullscreen,
-        _ => return None,
-    };
-    Some(action)
+    crate::shortcuts::translate(
+        key,
+        modifiers,
+        text_focused,
+        any_widget_focused,
+        crate::shortcuts::Layer::Extension,
+    )
 }
 
 /// Port of the `autoSkip` idea (skip intros/ads): when a track that

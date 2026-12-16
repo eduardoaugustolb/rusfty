@@ -8,6 +8,7 @@ mod domain;
 mod native;
 mod playback;
 mod session;
+mod shortcuts;
 #[allow(dead_code)]
 mod spicetify;
 
@@ -469,9 +470,6 @@ impl App {
     }
 
     fn handle_extension_keys(&mut self, ctx: &egui::Context) {
-        if !self.extensions.keyboard_shortcuts {
-            return;
-        }
         let any_focused = ctx.memory(|memory| memory.focused().is_some());
         let pressed: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|input| {
             input
@@ -489,12 +487,34 @@ impl App {
                 .collect()
         });
         for (key, modifiers) in pressed {
-            let Some(action) = spicetify::extensions::translate_key(
-                key,
-                modifiers,
-                self.text_edit_focused,
-                any_focused,
-            ) else {
+            // Always-on first: media keys (none reach egui 0.33 yet)
+            // and player transport act regardless of the extension
+            // toggle; the extension layer only runs when its toggle
+            // is on. The event is consumed once, on the first match.
+            let action = shortcuts::media_key_from_egui_key(key)
+                .map(shortcuts::media_key_action)
+                .or_else(|| {
+                    shortcuts::translate(
+                        key,
+                        modifiers,
+                        self.text_edit_focused,
+                        any_focused,
+                        shortcuts::Layer::AlwaysOn,
+                    )
+                })
+                .or_else(|| {
+                    if self.extensions.keyboard_shortcuts {
+                        spicetify::extensions::translate_key(
+                            key,
+                            modifiers,
+                            self.text_edit_focused,
+                            any_focused,
+                        )
+                    } else {
+                        None
+                    }
+                });
+            let Some(action) = action else {
                 continue;
             };
             ctx.input_mut(|input| {
@@ -710,6 +730,7 @@ impl App {
                     &mut self.extensions.keyboard_shortcuts,
                     "Atalhos de teclado",
                 );
+                ui.label("Espaço e Ctrl+setas: transporte (sempre ativo)");
                 ui.checkbox(
                     &mut self.extensions.auto_skip_short,
                     "Pular faixas curtas (<30s)",
