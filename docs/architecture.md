@@ -25,7 +25,10 @@ Camadas atuais:
   remota ainda é stub explícito (`NotImplemented`/`Unauthenticated`).
   Submódulos vindos do spotifast (MIT, `THIRD_PARTY_LICENSES.md`):
   `auth` (PKCE de playback síncrono), `credentials` (trait de credential
-  store + memória/arquivo) e `models` (DTOs vendored). Issues #1–#5.
+  store; memória para testes, `OsKeyringStore` no keyring do SO via crate
+  `keyring` como primário e arquivo 0600 como fallback de
+  desenvolvimento/runtime, issue #3) e `models` (DTOs vendored).
+  Issues #1–#5.
   `login` (issue #2, original do Rusfty) orquestra o sign-in na UI:
   thread dedicada dona do listener loopback/troca/persistência, com
   cancelamento e outcome por canal — a troca real com conta própria

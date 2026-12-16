@@ -6,7 +6,7 @@ Cliente de áudio desktop em Rust, com identidade visual própria. Reproduz arqu
 
 ## Executar
 
-1. Instale o toolchain Rust estável. No Linux, instale os headers de ALSA e xkbcommon, por exemplo `libasound2-dev` e `libxkbcommon-dev` no Ubuntu.
+1. Instale o toolchain Rust estável. No Linux, instale os headers de ALSA, xkbcommon e D-Bus (build do keyring do SO, issue #3), por exemplo `libasound2-dev`, `libxkbcommon-dev` e `libdbus-1-dev` no Ubuntu.
 2. Na raiz do repositório, execute `cargo run --locked`.
 3. Arraste arquivos de áudio para a janela, informe o caminho no campo de inclusão ou passe caminhos após `cargo run --locked --`. Selecione uma faixa para ouvir.
 4. A reprodução avança pela ordem de inclusão. O filtro afeta apenas a lista exibida. Use a barra inferior para pausar, ajustar o volume, mudar a posição em arquivos com duração conhecida ou selecionar uma faixa adjacente.

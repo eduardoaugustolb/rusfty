@@ -8,9 +8,16 @@
 //! two slots the Rusfty actually uses, and a generation counter that
 //! rejects writes made against a pre-sign-out generation.
 //!
-//! `FileStore` (0600 JSON) is a documented fallback for development and
-//! fixtures only. Production persistence belongs in the OS credential
-//! store (keyring/DPAPI/Keychain) behind the same trait — see issue #3.
+//! `OsKeyringStore` (issue #3) is the production store: the OS credential
+//! store via the `keyring` crate (Secret Service on Linux, Credential
+//! Manager on Windows, Keychain on macOS), service `rusfty`, account =
+//! [`Slot::name`], value = the same JSON the `FileStore` writes.
+//! `FileStore` (0600 JSON) remains the documented fallback for development
+//! and fixtures, and for the runtime path where creating the OS-keyring
+//! store fails (`player::playback_store`). The generation counter of
+//! every store here is in-process only (`AtomicU64`): it rejects writes
+//! made against a pre-sign-out generation within this process; it does
+//! not coordinate separate processes or store instances.
 
 use std::{
     collections::HashMap,
@@ -146,7 +153,8 @@ impl CredentialStore for MemoryStore {
 }
 
 /// File-backed fallback: one JSON file per slot, owner-only on Unix.
-/// Development/fixture use only — production belongs in the OS keystore.
+/// Development/fixture use, and the runtime fallback when creating
+/// [`OsKeyringStore`] fails — production persistence is the OS keystore.
 pub struct FileStore {
     dir: PathBuf,
     generation: AtomicU64,
@@ -194,6 +202,131 @@ impl CredentialStore for FileStore {
 
     fn delete(&self, slot: Slot) {
         let _ = std::fs::remove_file(self.path(slot));
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// OS credential store via the `keyring` crate (issue #3): service
+/// `rusfty`, account = [`Slot::name`], value = the JSON serialization of
+/// [`StoredToken`] (the same format `FileStore` writes).
+///
+/// Entries are created lazily per slot and cached, and every operation
+/// runs under a mutex: the `keyring` crate warns that concurrent access
+/// to the same credential from several threads can fail on some
+/// platform stores (Windows, Linux secret-service), and this store is
+/// shared between the UI, login and player threads. Platform errors
+/// become [`StoreError::Io`] on save (and a creation error from
+/// [`OsKeyringStore::new`]); `load` has no `Result` in the trait, so it
+/// reports any failure — missing entry, locked store, undecodable
+/// JSON — as `None`, exactly like `FileStore` treats an unreadable file.
+/// The generation counter is in-process only, like `MemoryStore`'s.
+pub struct OsKeyringStore {
+    entries: Mutex<HashMap<Slot, keyring::Entry>>,
+    generation: AtomicU64,
+    make_entry: fn(Slot) -> Result<keyring::Entry, keyring::Error>,
+}
+
+/// Service name under which every slot is stored in the OS keyring.
+const OS_KEYRING_SERVICE: &str = "rusfty";
+
+impl OsKeyringStore {
+    /// Create the store, probing entry creation for the playback slot.
+    /// `keyring::Entry::new` validates the service/account identity
+    /// against the platform store builder; a failure here is the
+    /// runtime signal `player::playback_store` uses to fall back to
+    /// `FileStore`. Later platform failures (e.g. a locked or absent
+    /// secret-service) surface on `save` as [`StoreError::Io`].
+    pub fn new() -> Result<Self, StoreError> {
+        Self::with_entry_factory(|slot| keyring::Entry::new(OS_KEYRING_SERVICE, slot.name()))
+    }
+
+    fn with_entry_factory(
+        make_entry: fn(Slot) -> Result<keyring::Entry, keyring::Error>,
+    ) -> Result<Self, StoreError> {
+        let probe = make_entry(Slot::Playback).map_err(|error| {
+            StoreError::Io(format!(
+                "failed to create entry in the OS keyring (service '{OS_KEYRING_SERVICE}'): {error}"
+            ))
+        })?;
+        let mut entries = HashMap::new();
+        entries.insert(Slot::Playback, probe);
+        Ok(Self {
+            entries: Mutex::new(entries),
+            generation: AtomicU64::new(0),
+            make_entry,
+        })
+    }
+
+    fn lock_entries(&self) -> std::sync::MutexGuard<'_, HashMap<Slot, keyring::Entry>> {
+        // Recover a poisoned lock instead of panicking: the map may be
+        // inconsistent only if a thread panicked mid-insert, and losing
+        // the cached entries just recreates them on next use.
+        self.entries.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+fn cached_entry(
+    entries: &mut HashMap<Slot, keyring::Entry>,
+    make_entry: fn(Slot) -> Result<keyring::Entry, keyring::Error>,
+    slot: Slot,
+) -> Result<&keyring::Entry, StoreError> {
+    use std::collections::hash_map::Entry;
+    match entries.entry(slot) {
+        Entry::Occupied(occupied) => Ok(occupied.into_mut()),
+        Entry::Vacant(vacant) => {
+            let entry = make_entry(slot).map_err(|error| {
+                StoreError::Io(format!(
+                    "failed to create entry for slot '{}' in the OS keyring (service '{OS_KEYRING_SERVICE}'): {error}",
+                    slot.name()
+                ))
+            })?;
+            Ok(vacant.insert(entry))
+        }
+    }
+}
+
+impl CredentialStore for OsKeyringStore {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    fn load(&self, slot: Slot) -> Option<Lease> {
+        let mut entries = self.lock_entries();
+        let entry = cached_entry(&mut entries, self.make_entry, slot).ok()?;
+        let text = entry.get_password().ok()?;
+        let token: StoredToken = serde_json::from_str(&text).ok()?;
+        Some(Lease {
+            token,
+            generation: self.generation(),
+        })
+    }
+
+    fn save(
+        &self,
+        slot: Slot,
+        token: StoredToken,
+        expected_generation: u64,
+    ) -> Result<(), StoreError> {
+        check_generation(self.generation(), expected_generation)?;
+        let text = serde_json::to_string(&token).map_err(|e| StoreError::Io(e.to_string()))?;
+        let mut entries = self.lock_entries();
+        let entry = cached_entry(&mut entries, self.make_entry, slot)?;
+        entry.set_password(&text).map_err(|error| {
+            StoreError::Io(format!(
+                "failed to save slot '{}' in the OS keyring (service '{OS_KEYRING_SERVICE}'): {error}",
+                slot.name()
+            ))
+        })
+    }
+
+    fn delete(&self, slot: Slot) {
+        let mut entries = self.lock_entries();
+        // Create the entry when absent so sign-out on a fresh instance
+        // still deletes a grant written by an earlier process.
+        if let Ok(entry) = cached_entry(&mut entries, self.make_entry, slot) {
+            let _ = entry.delete_credential();
+        }
+        entries.remove(&slot);
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -272,5 +405,91 @@ mod tests {
         store.delete(Slot::Personal);
         assert!(store.load(Slot::Personal).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Store over the `keyring` crate's mock credential store (checked in
+    /// the keyring 3.6.3 source: `keyring::mock::MockCredential`, always
+    /// available, no feature flag). Each entry the factory builds is a
+    /// fresh empty mock; `OsKeyringStore` caches one per slot, which is
+    /// what makes the save/load round-trip work against the mock.
+    fn mock_os_store() -> OsKeyringStore {
+        OsKeyringStore::with_entry_factory(|_| {
+            Ok(keyring::Entry::new_with_credential(Box::new(
+                keyring::mock::MockCredential::default(),
+            )))
+        })
+        .expect("mock entry creation")
+    }
+
+    #[test]
+    fn os_keyring_store_roundtrips_and_rejects_stale_writes() {
+        let store = mock_os_store();
+        let generation = store.generation();
+        store
+            .save(Slot::Playback, synthetic_token(), generation)
+            .unwrap();
+        let mut personal = synthetic_token();
+        personal.access_token = "access-pessoal".into();
+        store.save(Slot::Personal, personal, generation).unwrap();
+
+        let lease = store.load(Slot::Playback).expect("grant stored");
+        assert_eq!(lease.token.access_token, "access-sintetico");
+        assert_eq!(lease.generation, generation);
+        // Slots are distinct accounts: the personal grant is independent.
+        let lease = store.load(Slot::Personal).expect("personal grant stored");
+        assert_eq!(lease.token.access_token, "access-pessoal");
+
+        store.delete(Slot::Playback);
+        assert!(store.load(Slot::Playback).is_none());
+        assert!(store.load(Slot::Personal).is_some());
+        let stale = store.save(Slot::Playback, synthetic_token(), generation);
+        assert!(matches!(stale, Err(StoreError::StaleGeneration { .. })));
+    }
+
+    #[test]
+    fn os_keyring_store_maps_platform_errors_to_io_without_panicking() {
+        let store = mock_os_store();
+        let generation = store.generation();
+        {
+            let entries = store.lock_entries();
+            let entry = entries.get(&Slot::Playback).expect("probe entry cached");
+            let mock: &keyring::mock::MockCredential = entry
+                .get_credential()
+                .downcast_ref()
+                .expect("mock credential");
+            mock.set_error(keyring::Error::Invalid(
+                "mock".into(),
+                "falha simulada".into(),
+            ));
+        }
+        match store.save(Slot::Playback, synthetic_token(), generation) {
+            Err(StoreError::Io(message)) => {
+                assert!(message.contains("falha simulada"), "{message}");
+            }
+            other => panic!("expected Io error, got {other:?}"),
+        }
+        // The mock clears the injected error after one call: a retry
+        // goes through and the grant loads back.
+        store
+            .save(Slot::Playback, synthetic_token(), generation)
+            .unwrap();
+        assert!(store.load(Slot::Playback).is_some());
+    }
+
+    #[test]
+    fn os_keyring_store_creation_failure_is_an_io_error() {
+        // The failure `player::playback_store` falls back to FileStore on.
+        match OsKeyringStore::with_entry_factory(|_| {
+            Err(keyring::Error::Invalid(
+                "service".into(),
+                "criação simulada".into(),
+            ))
+        }) {
+            Err(StoreError::Io(message)) => {
+                assert!(message.contains("criação simulada"), "{message}");
+            }
+            Err(other) => panic!("expected Io error, got {other:?}"),
+            Ok(_) => panic!("expected Io error, got a created store"),
+        }
     }
 }

@@ -63,7 +63,7 @@ use crate::domain::{self, UriKind};
 
 use super::{
     auth::{StoredToken, now_secs},
-    credentials::{CredentialStore, FileStore, Slot},
+    credentials::{CredentialStore, FileStore, OsKeyringStore, Slot},
 };
 
 /// How long [`PlayerHandle::connect`] waits for the engine handshake
@@ -1465,11 +1465,24 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
-/// The credential store rooted at the Rusfty config dir (the
-/// development file fallback of issue #3; see `credentials.rs`).
+/// The credential store for durable grants (issue #3; see
+/// `credentials.rs`): the OS keyring (`OsKeyringStore`) is preferred.
+/// Fall back to the 0600 `FileStore` under the Rusfty config dir ONLY
+/// when creating the OS-keyring store fails at runtime — so boot does
+/// not break on a machine without a usable system keyring, and grants
+/// already saved in the file during the transition stay reachable in
+/// exactly that case. When the keyring opens, an older grant that
+/// exists only in the file is NOT migrated silently: `load` misses it
+/// and the user signs in again (documented limit in
+/// `docs/native-client.md`).
 pub fn playback_store() -> Option<Arc<dyn CredentialStore>> {
-    let dir = config_dir()?;
-    Some(Arc::new(FileStore::new(dir.join("credentials"))))
+    match OsKeyringStore::new() {
+        Ok(store) => Some(Arc::new(store)),
+        Err(_) => {
+            let dir = config_dir()?;
+            Some(Arc::new(FileStore::new(dir.join("credentials"))))
+        }
+    }
 }
 
 /// Spawn the engine worker and connect it with `token`, persisting
@@ -1485,9 +1498,10 @@ pub fn spawn_connected(
     Some(handle)
 }
 
-/// Restore a saved playback grant from the development file store and
-/// start the engine on its worker thread. `None` when there is no
-/// saved grant: the app then stays fully local, as before.
+/// Restore a saved playback grant from the credential store (OS
+/// keyring, with the file fallback of [`playback_store`]) and start
+/// the engine on its worker thread. `None` when there is no saved
+/// grant: the app then stays fully local, as before.
 pub fn restore_handle() -> Option<PlayerHandle> {
     let store = playback_store()?;
     let lease = store.load(Slot::Playback)?;

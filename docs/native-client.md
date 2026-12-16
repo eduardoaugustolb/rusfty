@@ -26,8 +26,12 @@ Bootstrap de sessão mais curto já implementado a partir do
 grant PKCE de playback (identidade desktop + scope `streaming`, loopback
 síncrono) que o ecossistema librespot troca por credencial reutilizável,
 `src/native/credentials.rs` guarda esses grants atrás de uma trait de
-credential store (memória/arquivo 0600 de desenvolvimento; keystore do SO
-é a etapa seguinte), e `src/native/models.rs` traz os DTOs vendored do spotifast.
+credential store: memória (testes), `OsKeyringStore` no keyring do SO
+via crate `keyring` v3 — serviço `rusfty`, conta = nome do slot, valor =
+o mesmo JSON de `StoredToken` que o arquivo grava — como store primário
+(issue #3), e `FileStore` 0600 como fallback de desenvolvimento e para o
+caminho de runtime em que a criação do store no keyring falha;
+`src/native/models.rs` traz os DTOs vendored do spotifast.
 Isso **não** substitui a observação do fluxo login5 puro abaixo — são
 duas vias de bootstrap distintas, registradas como decisão na issue #2.
 A UI conclui esse bootstrap desde a issue #2 (`src/native/login.rs`):
@@ -104,8 +108,12 @@ O sign-in que produz esse grant pela UI está em `native/login.rs`
 apaga o grant e para o engine).
 `SessionEnded` dispara uma tentativa de reconexão com retomada da
 faixa interrompida (sem loop de backoff). O engine arranca no boot
-apenas quando há grant salvo no store (fallback de arquivo 0600 de
-desenvolvimento); sem grant, o app permanece local, como antes.
+apenas quando há grant salvo no store — o keyring do SO, com fallback
+para o arquivo 0600 somente quando a criação do store no keyring falha
+em runtime (`playback_store`); sem grant, o app permanece local, como
+antes. A leitura/escrita real no keyring do SO **não foi verificada ao
+vivo**: os testes do `OsKeyringStore` rodam sobre o credential mock da
+própria crate `keyring` com tokens sintéticos.
 Playback real exige conta Premium própria: **não verificado ao
 vivo** — os testes usam fixtures sintéticas (dobra de eventos,
 mapeamento de fila, bridge pré-conexão), conforme a issue.
@@ -162,3 +170,17 @@ offline e o banco de testes do pipeline de áudio.
 - Sem conta Premium própria e sem observação da própria sessão, as
   etapas 2–6 permanecem não verificadas — o código diz isso na UI
   ("Sessão nativa: não autenticada") em vez de fingir um catálogo.
+- Grants salvos só no `FileStore` 0600 antes do keyring do SO não são
+  migrados automaticamente quando o keyring abre: sem migração
+  silenciosa, o `load` não enxerga o arquivo e o usuário refaz o
+  sign-in uma vez; o arquivo antigo fica intocado (o sign-out no
+  keyring não o apaga) e pode ressurgir se o keyring voltar a falhar na
+  criação e o fallback de arquivo for usado.
+- A geração anti-stale do credential store é em-processo (`AtomicU64`
+  por instância): rejeita escritas de leases anteriores ao sign-out
+  dentro do processo, mas não coordena instâncias nem processos, e
+  zera a cada restart — mesma semântica de `MemoryStore`/`FileStore`.
+- As operações no keyring do SO são síncronas atrás da trait e podem
+  bloquear até o sistema responder (inclusive um prompt de desbloqueio
+  do secret-service); erros de plataforma viram `StoreError::Io` no
+  save e `None` no load, nunca panic.
