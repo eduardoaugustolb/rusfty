@@ -42,6 +42,70 @@
    provam existência de peças, não ordem de execução, payloads, framing
    do dealer nem algoritmos de desafio. Tudo isso exige observação em
    execução da própria sessão (ver `docs/native-client.md`).
+7. Cliente web (`https://www.spotify.com/` → 301 para
+   `https://open.spotify.com/`), observado em 2026-12-16 sem login, em
+   perfil limpo descartável. Arquivos brutos em `.evidence/web-spotify/`:
+   `index.html` SHA-256
+   `aa7b84eb02d2ad0f4ae009b7a7257bd482836491c250b18101f0b245d9c886d0`
+   (variante do bundle principal `web-player.70b068fc.js`, SHA-256
+   `55bf4ab7902d8dfab070be3b42ffbac2396a1641be24e459f3c70aa71808a54d`),
+   `index-7706c9cd.html` SHA-256
+   `4aad36b4b7e1b79e941d96da2f0fe7087d2c8f0bf4c0c61b3cd4500b313381ec`
+   (bundle `web-player.7706c9cd.js`, SHA-256
+   `e54cf4d126e7df0fdc6ca517e36d3969ea1f3ef19e57148c55ab3672a49fdb91`),
+   `vendor~web-player.e3d09034.js` SHA-256
+   `816787fd3c6ff870da8b2e6d9f8d9c4fa87446013f60b0c86362e34763b2fe30`,
+   `encore~web-player.ab7c48f8.js` SHA-256
+   `a362a4b3c0cabe055b159f3e130cf506574451b393d8e97ac75545c300545b5d` e o
+   manifesto PWA `manifest-web-player.1609946b.json` (declarado
+   `display: standalone`, `start_url` com `utm_source=pwa_install`). O
+   índice variou entre requisições (dois bundles principais, mesmo
+   conjunto de 45 strings `xpui-routes-*`; causa da variação desconhecida).
+   REA estático `analyze_javascript_application` (`directory`, `summary`,
+   `structure-only`): evidência `ev_8eb855645856703dd070d4c3b596d6b804669049ac0140606cff84597b060314`
+   (resumo `ev_134bd5bf3c1184b3da3a303ee4ffa66c2c8ef7b795e9f95ba3ff031a90fe30aa`),
+   com cobertura parcial declarada — `web-player` estourou o heap de
+   1 GiB e `vendor` excedeu 524288 alias states (retry com heap de 4 GiB,
+   evidência `ev_8b259b776febc1e2f93e986c81a001418446e2917abcccd55be4b2c0d5273740`,
+   parou no mesmo limite de alias); a vista de rotas
+   (`ev_3de3be75c98f5693c5b74fb24c204401de2688ec91b95fc376f32f9e6b1d4af5`)
+   retornou vazia por essa parcialidade, não como ausência. Facetas
+   Electron zeradas nos bundles web (sem BrowserWindow/preload/IPC).
+   REA runtime `capture_browser_scenario` (Chromium 160 do Playwright,
+   launch com perfil temporário pelo REA; Brave local estourou o prazo de
+   launch): evidência `ev_6c34080a9a3e015555a3774f7242524711f63258a7e38edfc56b9a74278ede77`
+   (resumo `ev_7ba421819a8813121507a3fddf9eb78f16706204bfe57cd1ab65ad5aab151292`;
+   150 transações retidas, 94 eventos descartados por orçamento — cauda
+   incompleta). Na carga anônima: `apresolve.spotify.com/?type=dealer-g2&type=spclient`
+   ×3, `GET open.spotify.com/api/token?reason=init&productType=web-player&totpVer=61`,
+   `POST clienttoken.spotify.com/v1/clienttoken` ×1,
+   `POST gue1-spclient.spotify.com/remote-config-resolver/v3/unauth/configuration`,
+   `GET spclient.wg.spotify.com/widevine-license/v1/application-certificate`,
+   `GET spclient.wg.spotify.com/library-import/v1/eligible`,
+   `POST api-partner.spotify.com/pathfinder/v2/query` ×2, manifesto PWA ×1
+   e 54 scripts. Os chunks lazy do runtime têm os mesmos nomes-base dos
+   arquivos do `xpui.spa` (`home-v2`, `xpui-routes-your-library-x`,
+   `dwp-*`, `xpui-root-dialogs`…): é a mesma XPUI com hospedeiro
+   diferente — webpack servido de `open.spotifycdn.com/cdn/build/web-player/`
+   no navegador, contra o `.spa` servido pelo CEF no desktop. Das rotas
+   `xpui-routes-*`, 43 são comuns; só no desktop
+   `xpui-routes-desktop-settings` (e arquivos `xpui-desktop-*`,
+   `desktop-update-notification`), só no web as strings
+   `xpui-routes-download-page` e `xpui-routes-web-settings`. O desktop
+   segue CEF, não Electron: re-verificado nesta sessão no mesmo ELF
+   (SHA-256 do passo 2 inalterado), 23 `DT_NEEDED` com `libcef.so`
+   (REA `ev_4c94674726f9e4e0a0d8a506d5c95f87cda51b2bd89e7a8b75dbd05b482f0af3`;
+   vista needed `ev_dc387a651c158b340f13c9c801e0476b53de2da1f785043556d2b8483d4edf82`).
+   Plataforma só-web observada/inferida das strings: EME
+   Widevine/FairPlay/PlayReady (licenças em `spclient` e `@webgate`),
+   MediaSource, `seektables.spotifycdn.com/v1/seektable/…`, service
+   worker Workbox em `/service-worker.js`, Cast e reCAPTCHA — nada disso
+   é contrato do cliente nativo. Limites: nenhum fluxo autenticado foi
+   exercitado (login, reprodução de faixa, framing do dealer e refresh
+   de token seguem não observados; a ausência de host `dealer` nas
+   transações HTTP retidas não afirma ausência do websocket).
+   Bundle REA da sessão salva em `.evidence/rea-web-player-bundle.json`
+   (16 registros) para reimportar os IDs acima.
 
 | Fluxo / rota XPUI | Cliente de referência | Rusfty |
 | --- | --- | --- |
@@ -52,7 +116,8 @@
 | Coleção de músicas (`xpui-routes-collection-songs.js`) | Módulo identificado | Pendente (requer sessão nativa) |
 | Arquivos locais (`xpui-routes-collection-local-files.js`) | Módulo identificado | Lista local funcional (incluir, buscar, tocar) |
 | Playlist (`xpui-routes-playlist.js`) | Módulo identificado | Pendente (playlist v2 via spclient) |
-| Reprodução | Dealer/Connect + áudio HLS `sneaktables` | Player local (rodio) funcional; remoto via engine librespot (`src/native/player.rs`, issue #5) com bridge de thread — não verificado ao vivo sem conta Premium própria |
+| Reprodução | Dealer/Connect + áudio HLS `sneaktables`; no web, EME Widevine/FairPlay/PlayReady + MediaSource e `seektables` | Player local (rodio) funcional; remoto via engine librespot (`src/native/player.rs`, issue #5) com bridge de thread — não verificado ao vivo sem conta Premium própria |
+| Hospedeiro web (PWA) | Mesma XPUI em chunks `cdn/build/web-player/`; service worker, manifesto instalável; rotas web-only `download-page`/`web-settings` | Fora de escopo (hospedeiro egui nativo); variantes e plataforma web não são contrato do cliente nativo |
 | Fila | Estado via dealer | Avanço local na ordem de inclusão |
 | Miniplayer (`xpui-pip-mini-player.js`) | Referências a `documentPictureInPicture` e comandos de transporte | Pendente |
 | Sincronização/animações | Observação em execução pendente | Pendente |
