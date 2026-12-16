@@ -12,6 +12,7 @@
 
 use crate::domain::{PlaybackState, Track, Uri};
 
+pub mod apresolve;
 pub mod auth;
 pub mod client;
 pub mod clienttoken;
