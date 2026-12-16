@@ -7,6 +7,7 @@ mod domain;
 #[allow(dead_code)]
 mod native;
 mod playback;
+mod session;
 #[allow(dead_code)]
 mod spicetify;
 
@@ -124,6 +125,32 @@ impl App {
             .all(|track| track.local_path.as_deref() != Some(path.as_path()))
         {
             self.queue.items.push(Track::local(path));
+        }
+        self.save_session();
+    }
+
+    /// Persist the local session (issue #13) after a relevant
+    /// mutation. Best-effort: a failed save is logged once per
+    /// mutation point via `eprintln!` and never touches `self.error`,
+    /// so a read-only config dir cannot spam the UI every frame.
+    /// Only local queue/volume/toggles are captured — never the
+    /// remote engine or any credential.
+    fn save_session(&self) {
+        let Some(path) = session::default_path() else {
+            eprintln!("rusfty: diretório de configuração indisponível; sessão local não salva.");
+            return;
+        };
+        let state = session::SessionState::capture(
+            &self.queue,
+            self.volume,
+            self.extensions.keyboard_shortcuts,
+            self.extensions.auto_skip_short,
+        );
+        if let Err(error) = session::save(&path, &state) {
+            eprintln!(
+                "rusfty: falha ao salvar a sessão local em {}: {error}",
+                path.display()
+            );
         }
     }
 
@@ -282,6 +309,10 @@ impl App {
                             self.queue.current = Some(index);
                             self.playing_remote = true;
                             self.error = None;
+                            // Selection changed; capture() keeps only
+                            // the local queue/volume/toggles (a remote
+                            // current saves as None), never the engine.
+                            self.save_session();
                         }
                         Err(error) => {
                             self.error = Some(format!("Falha ao reproduzir — {error}"));
@@ -327,6 +358,7 @@ impl App {
                 index = next;
                 continue;
             }
+            self.save_session();
             break;
         }
     }
@@ -483,6 +515,7 @@ impl App {
     fn move_queue_item(&mut self, from: usize, to: usize) {
         if self.queue.move_item(from, to) {
             self.current = self.queue.current;
+            self.save_session();
         }
     }
 
@@ -506,6 +539,7 @@ impl App {
         } else {
             self.current = self.queue.current;
         }
+        self.save_session();
     }
 
     fn clear_queue(&mut self) {
@@ -518,6 +552,7 @@ impl App {
         // Remote current: engine keeps its own queue; only the local
         // selection is cleared here, without commanding the engine.
         self.current = None;
+        self.save_session();
     }
 
     fn filtered_indices(&self) -> Vec<usize> {
@@ -843,6 +878,7 @@ impl eframe::App for App {
                             .text("Volume")
                             .suffix("%"),
                     );
+                    let volume_drag_stopped = volume_slider.drag_stopped();
                     if volume_slider.changed() {
                         self.volume = Some(volume);
                         if self.playing_remote {
@@ -856,12 +892,19 @@ impl eframe::App for App {
                         } else if let Some(track) = &self.playback.track {
                             track.player.set_volume(f32::from(volume) / 100.0);
                         }
+                        // Discrete changes (keyboard/click step) settle
+                        // immediately; drags only save when they stop.
+                        if !volume_slider.dragged() {
+                            self.save_session();
+                        }
                     }
-                    if volume_slider.drag_stopped()
-                        && self.playing_remote
-                        && let Some(handle) = &self.remote
-                    {
-                        handle.set_volume(volume);
+                    if volume_drag_stopped {
+                        if self.playing_remote
+                            && let Some(handle) = &self.remote
+                        {
+                            handle.set_volume(volume);
+                        }
+                        self.save_session();
                     }
                 });
                 if self.playing_remote {
@@ -964,6 +1007,31 @@ fn main() -> eframe::Result {
     // worker or any ureq request can speak TLS. Idempotent.
     native::auth::ensure_crypto_provider();
     let mut app = App::default();
+    // Restore the local session first (issue #13): queue/current as a
+    // stopped selection (no audio is touched — `playback` stays
+    // empty, exactly like the CLI-args queue), plus volume/toggles.
+    // CLI args are added afterwards and complement the restored queue
+    // (`add` dedupes by path). A corrupt/unknown-version file leaves
+    // an empty state with a visible error, never a panic; files that
+    // vanished are already filtered by `apply`.
+    if let Some(path) = session::default_path() {
+        match session::load(&path) {
+            Ok(Some(state)) => {
+                let (queue, current) = state.apply();
+                app.volume = state.volume.map(|volume| volume.min(100));
+                app.extensions.keyboard_shortcuts = state.keyboard_shortcuts;
+                app.extensions.auto_skip_short = state.auto_skip_short;
+                app.queue = queue;
+                app.current = current;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                app.error = Some(format!(
+                    "Sessão local salva ilegível — {error}. Começando com a fila vazia."
+                ));
+            }
+        }
+    }
     for arg in std::env::args_os().skip(1) {
         app.add(PathBuf::from(arg));
     }
