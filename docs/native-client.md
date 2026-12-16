@@ -31,7 +31,19 @@ via crate `keyring` v3 — serviço `rusfty`, conta = nome do slot, valor =
 o mesmo JSON de `StoredToken` que o arquivo grava — como store primário
 (issue #3), e `FileStore` 0600 como fallback de desenvolvimento e para o
 caminho de runtime em que a criação do store no keyring falha;
-`src/native/models.rs` traz os DTOs vendored do spotifast.
+`src/native/models.rs` traz os DTOs vendored do spotifast;
+`src/native/http.rs` (issue #9, parte 1/3 da #4 na ordem
+models → http → client → gateway) traz a camada HTTP síncrona
+adaptada do `http.rs` do spotifast: agente ureq dedicado (timeout
+global de 30 s por padrão), `ProxyConfig` mínimo próprio
+(`None`/`System`/`Http`/`Socks5`/`Invalid` — inválido bloqueia, nunca
+cai para conexão direta), classificação pura de status
+(`classify`: sucesso/redirecionamento/retryable/terminal) e parse
+JSON puro sobre `(status, corpo)` para o gateway da parte 3 reusar;
+erros tipados nunca incluem corpo, URL ou credencial de proxy.
+SOCKS5 funciona porque a feature `socks-proxy` do ureq 3.6.0 é vazia
+(sem crate nova nem provider TLS; a implementação mora no ureq).
+Esta camada ainda não está ligada à UI nem ao player.
 Isso **não** substitui a observação do fluxo login5 puro abaixo — são
 duas vias de bootstrap distintas, registradas como decisão na issue #2.
 A UI conclui esse bootstrap desde a issue #2 (`src/native/login.rs`):

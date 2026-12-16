@@ -13,7 +13,10 @@ sha2 = "0.10"
 # aws-lc-rs, que nao linka com +crt-static no MSVC (falha de link no
 # Windows desde a adocao do ureq). O provider ring e instalado como
 # default do processo (ver auth::ensure_crypto_provider).
-ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# "socks-proxy" (issue #9) e uma feature vazia no ureq 3.6.0
+# (`socks-proxy = []` no Cargo.toml dele): a implementacao SOCKS mora
+# no proprio ureq, sem crate nova nem provider — so libera o codigo.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "socks-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 egui = { version = "=0.33.3", default-features = false }
 eframe = { version = "=0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
