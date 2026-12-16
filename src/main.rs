@@ -473,6 +473,53 @@ impl App {
         }
     }
 
+    fn stop_local_pipeline(&mut self) {
+        if let Some(track) = &self.playback.track {
+            track.player.stop();
+        }
+    }
+
+    /// Reorder keeps the audio running: only the indices follow.
+    fn move_queue_item(&mut self, from: usize, to: usize) {
+        if self.queue.move_item(from, to) {
+            self.current = self.queue.current;
+        }
+    }
+
+    fn remove_queue_item(&mut self, index: usize) {
+        let removed_current = self.current == Some(index);
+        let was_local = removed_current && !self.playing_remote && self.playback.track.is_some();
+        if self.queue.remove(index).is_none() {
+            return;
+        }
+        if was_local {
+            self.stop_local_pipeline();
+        }
+        if removed_current {
+            // Remote: the engine has its own queue; clear only the
+            // local selection, without commanding the engine. Local
+            // was stopped above. Clearing (rather than keeping the
+            // domain successor) avoids labelling a silent selection
+            // as current and auto-advance after the stop.
+            self.current = None;
+            self.queue.current = None;
+        } else {
+            self.current = self.queue.current;
+        }
+    }
+
+    fn clear_queue(&mut self) {
+        let was_local =
+            !self.playing_remote && self.current.is_some() && self.playback.track.is_some();
+        self.queue.clear();
+        if was_local {
+            self.stop_local_pipeline();
+        }
+        // Remote current: engine keeps its own queue; only the local
+        // selection is cleared here, without commanding the engine.
+        self.current = None;
+    }
+
     fn filtered_indices(&self) -> Vec<usize> {
         let query = self.query.trim().to_lowercase();
         self.queue
@@ -485,8 +532,19 @@ impl App {
     }
 
     fn show_track_list(&mut self, ui: &mut egui::Ui) {
+        enum QueueAction {
+            Play(usize),
+            MoveUp(usize),
+            MoveDown(usize),
+            Remove(usize),
+            Clear,
+        }
         let indices = self.filtered_indices();
-        let mut selected = None;
+        let items_len = self.queue.items.len();
+        let mut action = None;
+        if !self.queue.items.is_empty() && ui.button("Limpar fila").clicked() {
+            action = Some(QueueAction::Clear);
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             if self.queue.items.is_empty() {
                 ui.label("Arraste arquivos de áudio para cá ou informe um caminho.");
@@ -500,16 +558,50 @@ impl App {
                 } else {
                     format!("{} — {}", track.title, track.artists.join(", "))
                 };
-                if ui
-                    .selectable_label(self.current == Some(index), label)
-                    .clicked()
-                {
-                    selected = Some(index);
-                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(self.current == Some(index), label)
+                        .clicked()
+                    {
+                        action = Some(QueueAction::Play(index));
+                    }
+                    // Buttons act on the real queue index, not the
+                    // filtered display position.
+                    if ui
+                        .add_enabled(index > 0, egui::Button::new("↑").small())
+                        .on_hover_text("Subir")
+                        .clicked()
+                    {
+                        action = Some(QueueAction::MoveUp(index));
+                    }
+                    if ui
+                        .add_enabled(index + 1 < items_len, egui::Button::new("↓").small())
+                        .on_hover_text("Descer")
+                        .clicked()
+                    {
+                        action = Some(QueueAction::MoveDown(index));
+                    }
+                    if ui
+                        .add(egui::Button::new("✕").small())
+                        .on_hover_text("Remover")
+                        .clicked()
+                    {
+                        action = Some(QueueAction::Remove(index));
+                    }
+                });
             }
         });
-        if let Some(index) = selected {
-            self.play(index);
+        match action {
+            Some(QueueAction::Play(index)) => self.play(index),
+            Some(QueueAction::MoveUp(index)) => {
+                if index > 0 {
+                    self.move_queue_item(index, index - 1)
+                }
+            }
+            Some(QueueAction::MoveDown(index)) => self.move_queue_item(index, index + 1),
+            Some(QueueAction::Remove(index)) => self.remove_queue_item(index),
+            Some(QueueAction::Clear) => self.clear_queue(),
+            None => {}
         }
     }
 

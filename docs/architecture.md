@@ -74,8 +74,9 @@ Camadas atuais:
    formatos sem segredos em `docs/reference.md`.
 2. Implementar estágios nessa ordem, um por vez, cada um com teste sobre
    fixture sintética (nunca token/credencial real em teste).
-3. Completar o player local: edição/reordenação da fila, persistência da
-   sessão e teclas multimídia.
+3. Completar o player local: edição/reordenação da fila entregue
+   (issue #12); persistência da sessão (issue #13) e teclas
+   multimídia (issue #14) seguem pendentes.
 4. Portar as telas restantes do inventário XPUI (home, playlist,
    miniplayer) observando estados vazios, falhas, atalhos, foco e
    animações antes de desenhar; registrar cada observação na matriz.
