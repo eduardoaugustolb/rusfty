@@ -57,9 +57,57 @@ geração do lease. Transporte e refresher são injetáveis — produção
 usa `http::Http` e o refresher real; testes usam fakes roteados por
 URL, sem rede. Ficam fora playback/mutações, retries/cooldown de
 rate-limit e a divisão shared/personal (gateway da parte 3, issue
-#11). Decisão registrada: a Web API pessoal é a via de metadados do
+#11 — que entrega só a política pura `should_retry`, sem loop).
+Decisão registrada: a Web API pessoal é a via de metadados do
 spotifast; o spclient puro segue como alternativa documentada abaixo.
 Esta camada ainda não está ligada à UI nem ao player.
+A parte 3/3 (issue #11) entrega `src/native/gateway.rs`, adaptado em
+conceito do `api/gateway.rs` do spotifast: gateway **síncrono e fino
+sobre o `client`** (nenhum HTTP próprio, nenhum refresh duplicado —
+o cliente segue dono do grant pessoal e do refresh perto da
+expiração). `SessionState::from_store` deriva o estado só do
+credential store, sem rede: sem grant `Slot::Personal` →
+`Absent` (e `session_serves` é falso para toda operação); com grant
+→ `Ready { client_id }` — presença, não verificação: o id da conta
+Spotify só é conhecido após um `current_user` bem-sucedido, por
+isso o tipo carrega o `client_id` do grant e não afirma identidade
+de conta. O enum `Operation` (as quatro leituras do cliente) tem
+`classify` puro: hoje todas são `Cacheable` com TTL sugerido por
+operação (300 s para `CurrentUser`, 60 s para busca, playlist e
+curtidas); `Volatile` fica reservado a futuras mutações.
+`ApiGateway` espelha as quatro assinaturas do cliente sobre um
+cache com relógio injetável e TTL configurável por operação
+(`CachePolicy`): sucesso dentro do TTL coalesce pedidos sequenciais
+iguais (dedup também normaliza limite de busca para o clamp 1..=50
+do cliente e id de playlist URI/bare), **erro nunca é cacheado**
+(a próxima chamada retenta o cliente), e `clear()`/`clear_all()`
+esvaziam o cache para o sign-out. A política pós-401/retry do
+original vira `should_retry` puro sobre `ClientError` +
+`http::classify` (401 só na 1ª tentativa; status retryable e
+falhas de transporte até `MAX_ATTEMPTS` tentativas no total),
+**sem loop de retry nem cooldown no gateway**: honrar
+`Retry-After` exigiria sleep/cooldown e o cliente nem expõe o
+header (seu erro `Status` carrega só o código), e um retry pós-401
+útil exige um seam de refresh forçado que o cliente ainda não tem
+— o limite exato está no cabeçalho do módulo. Não portado do
+gateway original, por falta de equivalente honesto sobre o cliente
+síncrono: o roteamento dual-session shared/personal (`ApiSource`/
+`plan` — aqui só existe a fonte pessoal), o fluxo de verificação
+(`install`/`begin_verification`/`verification_client`, o estado
+`Authorizing` e a espera em `client_for` sobre canais watch do
+tokio), `home_context_token`/reuso de cliente prerelease, a
+observação de acesso a playlist (`PlaylistAccess` — exige uma
+leitura de metadados de playlist que o cliente não expõe), o sinal
+`NetActivity` e o single-flight concorrente (chamadas síncronas
+sequenciais não têm pedidos em voo para coalescer; fica para a
+thread consumidora). Com models → http →
+client → gateway, a extração da issue #4 está concluída e os
+critérios do épico #1 (atribuição MIT em `THIRD_PARTY_LICENSES.md`,
+cada arquivo com testes sintéticos, gates verdes) estão atendidos
+**no escopo de código**: nenhuma verificação ao vivo é afirmada —
+a troca real de grant, o keyring do SO e o playback Premium seguem
+não verificados, como já registrado abaixo. O gateway ainda não
+está ligado à UI nem ao player.
 Isso **não** substitui a observação do fluxo login5 puro abaixo — são
 duas vias de bootstrap distintas, registradas como decisão na issue #2.
 A UI conclui esse bootstrap desde a issue #2 (`src/native/login.rs`):

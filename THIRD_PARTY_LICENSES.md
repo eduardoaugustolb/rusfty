@@ -8,6 +8,7 @@ Os seguintes arquivos foram extraídos/adaptados de [crmne/spotifast](https://gi
 - `src/native/credentials.rs` — adaptado de `src/credentials.rs` (trait síncrona, slots playback/personal)
 - `src/native/http.rs` — adaptado de `src/http.rs` (edição síncrona sobre ureq; `ProxyConfig` mínimo próprio, issue #9)
 - `src/native/client.rs` — adaptado de `src/api/client.rs` (edição síncrona somente-leitura sobre `native::http`+`models`; transporte e refresh injetáveis, issue #10)
+- `src/native/gateway.rs` — adaptado em conceito de `src/api/gateway.rs` (gateway síncrono fino sobre `client`: `SessionState` do credential store, `Operation`/`classify`, cache curto com TTL por operação e relógio injetáveis, política pura `should_retry`; sem o roteamento dual-session/verificação/`NetActivity` do original, issue #11)
 - `src/native/models.rs` — vendored de `src/api/models.rs` (DTOs; poda incremental, issue #4)
 - `src/native/player.rs` — miolo extraído de `src/player.rs` (sessão/comandos/eventos/cluster; sem sink/vis/fastframe, issue #5)
 
