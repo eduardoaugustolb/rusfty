@@ -9,6 +9,14 @@ Os seguintes arquivos foram extraídos/adaptados de [crmne/spotifast](https://gi
 - `src/native/models.rs` — vendored de `src/api/models.rs` (DTOs; poda incremental, issue #4)
 - `src/native/player.rs` — miolo extraído de `src/player.rs` (sessão/comandos/eventos/cluster; sem sink/vis/fastframe, issue #5)
 
+## keyring 3.6.3 — credential store do SO (MIT OR Apache-2.0)
+
+Dependência crates.io `keyring` 3.6.3 (hwchen/keyring-rs, licença
+`MIT OR Apache-2.0` declarada no `Cargo.toml` do crate), usada como
+biblioteca atrás de `OsKeyringStore` (issue #3) — Secret Service/
+keyutils no Linux, Credential Manager no Windows, Keychain no macOS.
+Nenhum código extraído; só a API pública do crate.
+
 ## librespot 0.8.0 — crates `librespot-*` (MIT)
 
 Dependências crates.io `librespot-audio`, `librespot-connect`,

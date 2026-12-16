@@ -29,6 +29,13 @@ librespot-protocol = { version = "0.8", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
 futures-util = "0.3"
 sha1 = "0.10"
+# Keyring do SO (issue #3): grants duráveis no credential store do sistema
+# (Secret Service via keyutils-persistente no Linux, Credential Manager no
+# Windows, Keychain no macOS). O crate não tem features default: sem as
+# features de plataforma abaixo ele cairia silenciosamente no store mock.
+# No Linux o build pede libdbus-1-dev (dbus-secret-service); `crypto-rust`
+# cifra o tráfego D-Bus com ring, já presente na árvore via rustls.
+keyring = { version = "3", features = ["linux-native-sync-persistent", "crypto-rust", "windows-native", "apple-native"] }
 
 [build-dependencies]
 # Pin for librespot-core 0.8.0's build script: vergen-gitcl 1.0.8 with
