@@ -122,9 +122,23 @@ completo sobre porta efêmera, troca falsa e tokens sintéticos.
 Inferido, **não** observado em execução: a ordem clienttoken → login5 →
 apresolve → dealer (`AuthStage`), os schemas
 protobuf, o framing do dealer, os algoritmos dos desafios do clienttoken e
-o formato das chaves/licenças do HLS. Nada disso está implementado: o
+o formato das chaves/licenças do HLS. Nada disso está implementado como
+protocolo real: o
 `StubNativeClient` falha explicitamente com `NotImplemented`/
-`Unauthenticated` em vez de chutar payloads.
+`Unauthenticated` em vez de chutar payloads. A única exceção entregue é o
+miolo puro do desafio (issue #15): `src/native/clienttoken.rs` traz um
+solver HashCash padrão (procura um nonce decimal tal que
+`SHA-1("{header}:{nonce}")` tenha a quantidade pedida de bits zero à
+esquerda, contados a partir do bit mais significativo, com limite de
+tentativas → erro tipado, nunca loop infinito) e a máquina de estágio
+mínima `ClientTokenChallenge` → `ClientTokenGranted` com TTL e relógio
+injetáveis, validando o nonce por re-hash. O parser embutido usa um
+**formato sintético de fixture** — texto `hashcash:<bits>:<header>`,
+convenção local de teste documentada no cabeçalho do módulo, **não** o
+formato real do serviço (que não foi observado). Os tipos `HMAC`/
+`EvaluateJS`/`Unknown` retornam o erro explícito `UnsupportedChallenge`.
+Nenhuma chamada de rede é feita e o stub continua falhando
+explicitamente: `authenticate` não anda com isso.
 
 ## Engine de playback nativo (issue #5)
 
@@ -222,7 +236,18 @@ offline e o banco de testes do pipeline de áudio.
    sequência de hosts, tamanhos/tempos e respostas não sensíveis. Não
    reutilizar tokens de terceiros nem contornar controles de acesso.
 2. **Clienttoken** — reproduzir um desafio simples (hashcash) e guardar o
-   token em memória com TTL.
+   token em memória com TTL. Entregue (issue #15, só o miolo puro):
+   `src/native/clienttoken.rs` — solver HashCash padrão sobre fixtures
+   sintéticas (formato local `hashcash:<bits>:<header>`, ver o parágrafo
+   do clienttoken acima), `verify` por re-hash, tipos não-HashCash como
+   `UnsupportedChallenge` explícito e a transição
+   `ClientTokenChallenge` → `ClientTokenGranted` com `ClientToken`
+   (`granted_at`/`ttl_secs`, `is_expired(now)` com relógio injetado;
+   expirado volta a `ClientTokenChallenge` via `expired_back`). Pendente:
+   o **POST real** ao `CLIENT_TOKEN` e o **formato real** do desafio,
+   ambos aguardando observação da própria sessão — sem isso, o token
+   aqui concedido é apenas sintético de fixture e não é enviado a
+   serviço nenhum.
 3. **Login5/OTT** — sessão a partir de credencial-digitada-pelo-usuário ou
    token salvo no keystore do SO; persistir só o mínimo retomável.
 4. **Apresolve + dealer** — conectar no AP, assinar o tópico de estado do
