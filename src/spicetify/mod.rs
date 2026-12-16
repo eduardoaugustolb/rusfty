@@ -328,6 +328,125 @@ pub struct Inventory {
     pub custom_apps: Vec<String>,
 }
 
+/// Pure diagnostic derived from `config.ini` + the on-disk inventory:
+/// what theme is configured, which JavaScript surfaces were detected
+/// (never executed — there is no DOM/CEF host here), and which entries
+/// listed in `config.ini` are missing on disk. No I/O: the caller owns
+/// discovery (`load_theme`/`inventory`) and presentation.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Diagnostics {
+    pub has_config: bool,
+    pub theme: Option<String>,
+    pub color_scheme: String,
+    pub replace_colors: bool,
+    pub inject_css: bool,
+    pub themes_on_disk: Vec<String>,
+    pub extensions_on_disk: Vec<String>,
+    pub custom_apps_on_disk: Vec<String>,
+    pub configured_extensions_missing: Vec<String>,
+    pub configured_custom_apps_missing: Vec<String>,
+}
+
+impl Diagnostics {
+    pub fn extension_count(&self) -> usize {
+        self.extensions_on_disk.len()
+    }
+
+    pub fn custom_app_count(&self) -> usize {
+        self.custom_apps_on_disk.len()
+    }
+
+    pub fn missing_count(&self) -> usize {
+        self.configured_extensions_missing.len() + self.configured_custom_apps_missing.len()
+    }
+
+    /// Lines ready for the sidebar. JS surfaces are always labelled
+    /// detected-but-not-run — never silent, never pretending support.
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        match &self.theme {
+            Some(theme) if !self.color_scheme.is_empty() => {
+                lines.push(format!("Tema Spicetify: {theme} ({})", self.color_scheme));
+            }
+            Some(theme) => lines.push(format!("Tema Spicetify: {theme}")),
+            None => lines.push("Tema Spicetify: nenhum tema ativo".to_string()),
+        }
+        if self.has_config {
+            let state = |on: bool| if on { "ligado" } else { "desligado" };
+            lines.push(format!(
+                "replace_colors: {} · inject_css: {}",
+                state(self.replace_colors),
+                state(self.inject_css)
+            ));
+        }
+        lines.push(format!(
+            "Extensões JS: {} detectada(s) — JS não executado (hospedeiro nativo)",
+            self.extension_count()
+        ));
+        lines.push(format!(
+            "Custom apps JS: {} detectado(s) — JS não executado (hospedeiro nativo)",
+            self.custom_app_count()
+        ));
+        for name in &self.configured_extensions_missing {
+            lines.push(format!("Extensão configurada ausente: {name}"));
+        }
+        for name in &self.configured_custom_apps_missing {
+            lines.push(format!("Custom app configurado ausente: {name}"));
+        }
+        lines
+    }
+}
+
+fn on_disk_name(value: &str) -> String {
+    // Config entries are normally bare names (`powerbar.js`,
+    // `lyrics-plus`); tolerate a path prefix / trailing slash and a
+    // missing `.js` suffix when comparing against the inventory.
+    let trimmed = value.trim();
+    let base = std::path::Path::new(trimmed)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(trimmed);
+    base.strip_suffix(".js").unwrap_or(base).to_string()
+}
+
+fn configured_missing(configured: &[String], on_disk: &[String]) -> Vec<String> {
+    let on_disk: Vec<String> = on_disk.iter().map(|name| on_disk_name(name)).collect();
+    let mut missing: Vec<String> = Vec::new();
+    for entry in configured {
+        if entry.trim().is_empty() {
+            continue;
+        }
+        if !on_disk.contains(&on_disk_name(entry)) && !missing.contains(entry) {
+            missing.push(entry.clone());
+        }
+    }
+    missing
+}
+
+pub fn diagnostics(config: Option<&SpicetifyConfig>, inventory: &Inventory) -> Diagnostics {
+    let empty = SpicetifyConfig::default();
+    let has_config = config.is_some();
+    let config = config.unwrap_or(&empty);
+    Diagnostics {
+        has_config,
+        theme: (!config.current_theme.is_empty()).then(|| config.current_theme.clone()),
+        color_scheme: config.color_scheme.clone(),
+        replace_colors: config.replace_colors,
+        inject_css: config.inject_css,
+        themes_on_disk: inventory.themes.clone(),
+        extensions_on_disk: inventory.extensions.clone(),
+        custom_apps_on_disk: inventory.custom_apps.clone(),
+        configured_extensions_missing: configured_missing(
+            &config.extensions,
+            &inventory.extensions,
+        ),
+        configured_custom_apps_missing: configured_missing(
+            &config.custom_apps,
+            &inventory.custom_apps,
+        ),
+    }
+}
+
 pub fn inventory(dir: &std::path::Path) -> Inventory {
     fn names(path: &std::path::Path, extension: Option<&str>) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(path) else {
@@ -506,6 +625,120 @@ main = FFFFFF\n";
             visuals.override_text_color,
             Some(egui::Color32::from_rgb(255, 255, 255))
         );
+    }
+
+    fn synthetic_inventory() -> Inventory {
+        Inventory {
+            themes: vec!["Sleek".to_string()],
+            extensions: vec!["extra.js".to_string(), "powerbar.js".to_string()],
+            custom_apps: vec!["other-app".to_string()],
+        }
+    }
+
+    #[test]
+    fn diagnostics_reports_active_theme_and_configured_but_missing() {
+        // CONFIG: Sleek/base, replace/inject on, extensions
+        // playlist-queue.js + powerbar.js, custom app lyrics-plus.
+        // Disk: powerbar.js present, playlist-queue.js and lyrics-plus absent.
+        let config = parse_config(CONFIG);
+        let diag = diagnostics(Some(&config), &synthetic_inventory());
+        assert!(diag.has_config);
+        assert_eq!(diag.theme.as_deref(), Some("Sleek"));
+        assert_eq!(diag.color_scheme, "base");
+        assert!(diag.replace_colors && diag.inject_css);
+        assert_eq!(diag.extensions_on_disk, ["extra.js", "powerbar.js"]);
+        assert_eq!(diag.custom_apps_on_disk, ["other-app"]);
+        assert_eq!(diag.extension_count(), 2);
+        assert_eq!(diag.custom_app_count(), 1);
+        assert_eq!(diag.configured_extensions_missing, ["playlist-queue.js"]);
+        assert_eq!(diag.configured_custom_apps_missing, ["lyrics-plus"]);
+        assert_eq!(diag.missing_count(), 2);
+
+        let lines = diag.lines();
+        assert!(lines.iter().any(|l| l == "Tema Spicetify: Sleek (base)"));
+        assert!(lines.iter().any(|l| l.contains("replace_colors: ligado")));
+        assert!(lines.iter().any(|l| {
+            l.contains("Extensões JS: 2") && l.contains("JS não executado (hospedeiro nativo)")
+        }));
+        assert!(lines.iter().any(|l| {
+            l.contains("Custom apps JS: 1") && l.contains("JS não executado (hospedeiro nativo)")
+        }));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Extensão configurada ausente: playlist-queue.js")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Custom app configurado ausente: lyrics-plus")
+        );
+    }
+
+    #[test]
+    fn diagnostics_without_theme_keeps_js_seal_and_zero_missing() {
+        let config = SpicetifyConfig {
+            extensions: vec!["powerbar.js".to_string()],
+            ..Default::default()
+        };
+        let diag = diagnostics(Some(&config), &synthetic_inventory());
+        assert_eq!(diag.theme, None);
+        assert!(diag.configured_extensions_missing.is_empty());
+        assert!(diag.configured_custom_apps_missing.is_empty());
+        let lines = diag.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Tema Spicetify: nenhum tema ativo")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("JS não executado (hospedeiro nativo)"))
+        );
+    }
+
+    #[test]
+    fn diagnostics_absent_everything_is_empty_not_silent() {
+        let diag = diagnostics(None, &Inventory::default());
+        assert!(!diag.has_config);
+        assert_eq!(diag.theme, None);
+        assert!(!diag.replace_colors && !diag.inject_css);
+        assert_eq!(diag.extension_count(), 0);
+        assert_eq!(diag.custom_app_count(), 0);
+        assert_eq!(diag.missing_count(), 0);
+        let lines = diag.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Tema Spicetify: nenhum tema ativo")
+        );
+        assert!(lines.iter().any(|l| l.contains("Extensões JS: 0")));
+        assert!(lines.iter().any(|l| l.contains("Custom apps JS: 0")));
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.contains("replace_colors:") && !l.contains("ausente:"))
+        );
+    }
+
+    #[test]
+    fn diagnostics_happy_path_lines_have_no_missing() {
+        let mut config = parse_config(CONFIG);
+        config.extensions[1] = "powerbar".to_string();
+        let inventory = Inventory {
+            themes: vec!["Sleek".to_string()],
+            extensions: vec!["playlist-queue.js".to_string(), "powerbar.js".to_string()],
+            custom_apps: vec!["lyrics-plus".to_string()],
+        };
+        // Configured `powerbar` (no suffix) matches the on-disk `.js` file.
+        let diag = diagnostics(Some(&config), &inventory);
+        assert_eq!(diag.missing_count(), 0);
+        let lines = diag.lines();
+        assert!(lines.iter().any(|l| l == "Tema Spicetify: Sleek (base)"));
+        assert!(lines.iter().any(|l| l.contains("Extensões JS: 2")));
+        assert!(lines.iter().any(|l| l.contains("Custom apps JS: 1")));
+        assert!(lines.iter().all(|l| !l.contains("ausente:")));
     }
 
     #[test]

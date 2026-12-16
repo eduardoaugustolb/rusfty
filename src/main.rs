@@ -67,6 +67,9 @@ struct App {
     scrub_position: Option<f64>,
     error: Option<String>,
     extensions: spicetify::extensions::ExtensionsState,
+    /// Spicetify diagnostic captured once at boot; `None` when no
+    /// install is detected, in which case the sidebar is unchanged.
+    spicetify: Option<spicetify::Diagnostics>,
     muted_from: Option<u8>,
     fullscreen: bool,
     text_edit_focused: bool,
@@ -584,6 +587,13 @@ impl App {
                     &mut self.extensions.auto_skip_short,
                     "Pular faixas curtas (<30s)",
                 );
+                if let Some(diagnostics) = &self.spicetify {
+                    ui.separator();
+                    ui.label("Spicetify");
+                    for line in diagnostics.lines() {
+                        ui.label(line);
+                    }
+                }
             });
     }
 
@@ -879,12 +889,28 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             // Optional Spicetify theme (config.ini + color.ini): applied
             // only when a real install exists and replace_colors is on.
-            let visuals = spicetify::spicetify_dir()
-                .and_then(|dir| spicetify::load_theme(&dir))
-                .filter(|(_, scheme)| !scheme.is_empty())
-                .map_or_else(egui::Visuals::dark, |(_, scheme)| {
-                    spicetify::apply_theme(&egui::Visuals::dark(), &scheme)
-                });
+            // The same boot pass inventories the install once for the
+            // sidebar diagnostic; no install detected leaves `app`
+            // (and the default dark visuals) exactly as before.
+            let mut app = app;
+            let mut visuals = egui::Visuals::dark();
+            if let Some(dir) = spicetify::spicetify_dir() {
+                let loaded = spicetify::load_theme(&dir);
+                let inventory = spicetify::inventory(&dir);
+                let install_detected = loaded.is_some()
+                    || !inventory.themes.is_empty()
+                    || !inventory.extensions.is_empty()
+                    || !inventory.custom_apps.is_empty();
+                if install_detected {
+                    app.spicetify = Some(spicetify::diagnostics(
+                        loaded.as_ref().map(|(config, _)| config),
+                        &inventory,
+                    ));
+                }
+                if let Some((_, scheme)) = loaded.filter(|(_, scheme)| !scheme.is_empty()) {
+                    visuals = spicetify::apply_theme(&egui::Visuals::dark(), &scheme);
+                }
+            }
             cc.egui_ctx.set_visuals(visuals);
             Ok(Box::new(app))
         }),
