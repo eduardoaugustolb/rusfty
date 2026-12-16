@@ -70,6 +70,13 @@ Camadas atuais:
   spotifast — sessão/comandos/eventos/cluster, sem sink/vis/fastframe
   — sobre a 0.8.0 do crates.io, com sink rodio próprio e bridge de
   thread/canais; decisão crates.io-vs-fork em `native-client.md`.
+- `src/shortcuts.rs` — mapa puro de teclado do player (issue #14):
+  duas camadas sobre `(Key, modificadores, foco) -> ação`
+  (`Layer::AlwaysOn` de transporte sempre ativo — Espaço sem foco em
+  widget e Ctrl+setas mesmo com texto focado — e `Layer::Extension`,
+  o porte do `keyboardShortcut`, sob o toggle da sidebar), mapa de
+  media keys (`MediaKey`/`media_key_action`) e
+  `media_key_from_egui_key`, hoje `None` para tudo (ver limite abaixo).
 - `src/spicetify/` — compatibilidade declarativa com Spicetify
   (`config.ini` + temas `color.ini` → paleta egui); JS não é honrável
   num hospedeiro sem DOM (ver [spicetify.md](spicetify.md), issue #6).
@@ -86,7 +93,14 @@ Camadas atuais:
    (issue #13 — só fila de arquivos locais, seleção parada, volume e
    toggles de extensão em `session.json` no diretório de configuração;
    nenhuma credencial/token entra nesse arquivo e a sessão remota
-   nunca é salva aqui); teclas multimídia (issue #14) segue pendente.
+   nunca é salva aqui); teclas multimídia (issue #14) entregue neste
+   escopo honesto: atalhos de transporte sempre ativos
+   (`src/shortcuts.rs`, camada AlwaysOn independente do toggle) e mapa
+   puro de media keys pronto. As teclas de mídia do SO, porém, ainda
+   não chegam ao app: o egui 0.33.3 não tem variantes `Media*` no enum
+   `Key` (termina em `BrowserBack`), então dependem de exposição pelo
+   egui/eframe — limite registrado em `media_key_from_egui_key`, não
+   como feito.
 4. Portar as telas restantes do inventário XPUI (home, playlist,
    miniplayer) observando estados vazios, falhas, atalhos, foco e
    animações antes de desenhar; registrar cada observação na matriz.
