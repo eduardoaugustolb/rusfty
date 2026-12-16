@@ -20,6 +20,13 @@ Camadas atuais:
   bem-sucedida.
 - `src/domain.rs` — tipos do domínio espelhando os módulos XPUI:
   `Uri` (spotify:track/album/…), `Track`, `Queue`, `PlaybackState`.
+- `src/session.rs` — persistência da sessão local (issue #13):
+  `SessionState` (`version`, caminhos locais, `current`, `volume`,
+  toggles de extensão) em `session.json` no mesmo `config_dir` do
+  player nativo; escrita atômica via temporário + rename, restauração
+  tolerante (ausente → vazio; corrompido/versão desconhecida → erro
+  visível; caminhos sumidos são descartados). Nenhum campo de
+  credencial existe no struct nem no JSON.
 - `src/native/` — contrato `NativeClient`, estágios de bootstrap
   (`AuthStage`) e constantes de endpoint observadas no ELF. Implementação
   remota ainda é stub explícito (`NotImplemented`/`Unauthenticated`).
@@ -75,8 +82,11 @@ Camadas atuais:
 2. Implementar estágios nessa ordem, um por vez, cada um com teste sobre
    fixture sintética (nunca token/credencial real em teste).
 3. Completar o player local: edição/reordenação da fila entregue
-   (issue #12); persistência da sessão (issue #13) e teclas
-   multimídia (issue #14) seguem pendentes.
+   (issue #12) e persistência da sessão local entregue neste escopo
+   (issue #13 — só fila de arquivos locais, seleção parada, volume e
+   toggles de extensão em `session.json` no diretório de configuração;
+   nenhuma credencial/token entra nesse arquivo e a sessão remota
+   nunca é salva aqui); teclas multimídia (issue #14) segue pendente.
 4. Portar as telas restantes do inventário XPUI (home, playlist,
    miniplayer) observando estados vazios, falhas, atalhos, foco e
    animações antes de desenhar; registrar cada observação na matriz.
