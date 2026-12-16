@@ -125,8 +125,9 @@ protobuf, o framing do dealer, os algoritmos dos desafios do clienttoken e
 o formato das chaves/licenças do HLS. Nada disso está implementado como
 protocolo real: o
 `StubNativeClient` falha explicitamente com `NotImplemented`/
-`Unauthenticated` em vez de chutar payloads. A única exceção entregue é o
-miolo puro do desafio (issue #15): `src/native/clienttoken.rs` traz um
+`Unauthenticated` em vez de chutar payloads. As exceções entregues são
+miolos puros, sem rede: o do desafio (issue #15) e o do apresolve
+(issue #16, abaixo). O miolo do desafio: `src/native/clienttoken.rs` traz um
 solver HashCash padrão (procura um nonce decimal tal que
 `SHA-1("{header}:{nonce}")` tenha a quantidade pedida de bits zero à
 esquerda, contados a partir do bit mais significativo, com limite de
@@ -252,6 +253,23 @@ offline e o banco de testes do pipeline de áudio.
    token salvo no keystore do SO; persistir só o mínimo retomável.
 4. **Apresolve + dealer** — conectar no AP, assinar o tópico de estado do
    próprio dispositivo e espelhar play/pause/posição disparados fora.
+   Preparação entregue (issue #16, só o parser/seletor puros):
+   `src/native/apresolve.rs` — `parse_candidates` tolerante sobre
+   `serde_json::Value`, tentando **nesta ordem, como hipóteses defensivas
+   de fixture** (o formato real não foi observado, só a URL via strings
+   do ELF): (a) objeto com chave única (`ap_url`/`accesspoint`/
+   `accessPoint`/`ap`); (b) objeto com lista (`ap_url_list`/
+   `accessPointList`/`aps`/`accesspoints`, itens string ou objetos com
+   `url`/`ap_url`/`accesspoint`); (c) array no topo. Ordem dos candidatos
+   preservada; JSON inválido → `Decode`, JSON válido sem forma →
+   `NoCandidates`. `select_ap` escolhe o primeiro `https://` com host
+   (só `std`, sem normalizar path/query além de trim); `dealer_url`
+   deriva só a raiz `wss://<host>` (porta preservada como veio, sem
+   inventar path — o path/framing do dealer não é conhecido);
+   `advance_to_resolved` leva `Authenticated` → `AccessPointResolved`.
+   Pendente: o **fetch real** ao `AP_RESOLVE`, o **formato real** da
+   resposta e o **framing do dealer**, todos aguardando observação da
+   própria sessão — nenhuma chamada de rede é feita nesta etapa.
 5. **Spclient metadados** — playlist v2 e coleções (curtidas) antes da busca.
 6. **Áudio HLS** — resolver master/media playlist, decodificar segmentos
    pelo mesmo pipeline do player local (rodio/symphonia).
