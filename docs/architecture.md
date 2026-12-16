@@ -35,7 +35,25 @@ Camadas atuais:
   `http`+`models`: `/me`, busca de faixas, itens de playlist e
   curtidas paginadas, com grant `Slot::Personal`, refresh injetável
   e transporte injetável para testes; ainda sem consumo pela UI —
-  parte 2/3 da issue #4, issue #10).
+  parte 2/3 da issue #4, issue #10) e `gateway` (gateway síncrono
+  fino sobre `client`, issue #11, parte 3/3 da issue #4):
+  `SessionState` derivado só da presença do grant `Slot::Personal`
+  no credential store (`Ready` carrega o `client_id` do grant,
+  nunca um id de conta verificado — sem chamada de rede), enum
+  `Operation` das quatro leituras com `classify` puro (todas
+  cacheáveis, TTL sugerido por operação), cache curto com TTL
+  configurável por operação e relógio injetável (sucesso cacheado
+  dentro do TTL coalesce pedidos sequenciais iguais; erro nunca é
+  cacheado; `clear`/`clear_all` para o sign-out) e política pura
+  `should_retry` (401 uma vez; status retryable/transporte até
+  `MAX_ATTEMPTS`) **sem** loop de retry/cooldown real. Com isso a
+  ordem de extração da issue #4 está concluída
+  (models → http → client → gateway) e os critérios do épico #1
+  (atribuição MIT, arquivos extraídos com testes sintéticos e
+  gates verdes) estão atendidos no escopo de código — nenhuma
+  verificação ao vivo é afirmada (troca de grant, keyring do SO e
+  playback Premium seguem não verificados). A UI ainda não consome
+  `client`/`gateway`.
   Issues #1–#5.
   `login` (issue #2, original do Rusfty) orquestra o sign-in na UI:
   thread dedicada dona do listener loopback/troca/persistência, com

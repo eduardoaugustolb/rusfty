@@ -16,6 +16,7 @@ pub mod auth;
 pub mod client;
 pub mod credentials;
 pub mod endpoints;
+pub mod gateway;
 pub mod http;
 pub mod login;
 pub mod models;
