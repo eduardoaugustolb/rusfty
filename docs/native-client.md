@@ -43,6 +43,22 @@ JSON puro sobre `(status, corpo)` para o gateway da parte 3 reusar;
 erros tipados nunca incluem corpo, URL ou credencial de proxy.
 SOCKS5 funciona porque a feature `socks-proxy` do ureq 3.6.0 é vazia
 (sem crate nova nem provider TLS; a implementação mora no ureq).
+A parte 2/3 (issue #10) entrega `src/native/client.rs`, adaptado de
+`api/client.rs` do spotifast: cliente Web API **pessoal** síncrono e
+somente-leitura sobre `http`+`models` — `current_user` (`/me`),
+`search_tracks` (`/search?type=track`), `playlist_tracks`
+(`/playlists/{id}/items`, shapes clássico `track` e novo `item`) e
+`liked_tracks` (`/me/tracks` seguindo `Page.next` até um teto de
+páginas configurável). O grant é o `Slot::Personal` do credential
+store, carregado por pedido: sem grant, falha `Unauthenticated`
+explícita antes de qualquer chamada; perto de expirar (mesma margem
+de `auth`), renova via `auth::refresh` e persiste a rotação sob a
+geração do lease. Transporte e refresher são injetáveis — produção
+usa `http::Http` e o refresher real; testes usam fakes roteados por
+URL, sem rede. Ficam fora playback/mutações, retries/cooldown de
+rate-limit e a divisão shared/personal (gateway da parte 3, issue
+#11). Decisão registrada: a Web API pessoal é a via de metadados do
+spotifast; o spclient puro segue como alternativa documentada abaixo.
 Esta camada ainda não está ligada à UI nem ao player.
 Isso **não** substitui a observação do fluxo login5 puro abaixo — são
 duas vias de bootstrap distintas, registradas como decisão na issue #2.

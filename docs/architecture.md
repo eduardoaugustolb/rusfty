@@ -30,7 +30,12 @@ Camadas atuais:
   desenvolvimento/runtime, issue #3), `models` (DTOs vendored) e
   `http` (agente ureq síncrono dedicado com `ProxyConfig` mínimo,
   classificação pura de status e parse JSON puro, ainda sem consumo
-  pela UI/player — parte 1/3 da issue #4, issue #9).
+  pela UI/player — parte 1/3 da issue #4, issue #9) e `client`
+  (cliente Web API pessoal síncrono somente-leitura sobre
+  `http`+`models`: `/me`, busca de faixas, itens de playlist e
+  curtidas paginadas, com grant `Slot::Personal`, refresh injetável
+  e transporte injetável para testes; ainda sem consumo pela UI —
+  parte 2/3 da issue #4, issue #10).
   Issues #1–#5.
   `login` (issue #2, original do Rusfty) orquestra o sign-in na UI:
   thread dedicada dona do listener loopback/troca/persistência, com
